@@ -1,18 +1,16 @@
+import { DbError, apiErrorMessage } from "./errors";
 import { required } from "./env";
-import { clip, redact } from "./redact";
 import type { Row } from "./types";
+
+export { apiErrorMessage } from "./errors";
 
 const API_BASE = "https://api.supabase.com/v1";
 const PROJECT_REF = /^[a-z0-9]{20}$/;
 
-/** Message for a failed Management API call: status and a redacted, shortened body. */
-export function apiErrorMessage(status: number, body: string, token?: string): string {
-  return `Management API request failed with HTTP ${status}: ${redact(clip(body), [token])}`;
-}
-
 /**
  * POST https://api.supabase.com/v1/projects/{ref}/database/query with the bearer token from the secrets file.
  * Retries only on HTTP 429 (the request was not executed), never on 5xx, because a write may already have run.
+ * Failures throw a DbError: the printed message has no row data, the raw body goes to a file (see io.ts).
  */
 export async function query(ref: string, sql: string): Promise<Row[]> {
   if (!PROJECT_REF.test(ref)) throw new Error("invalid project ref");
@@ -30,10 +28,11 @@ export async function query(ref: string, sql: string): Promise<Row[]> {
       if (!Array.isArray(body)) throw new Error("Management API returned an unexpected response shape");
       return body as Row[];
     }
+    const text = await res.text();
     if (res.status === 429 && attempt < 4) {
       await new Promise((resolve) => setTimeout(resolve, 1000 * attempt * attempt));
       continue;
     }
-    throw new Error(apiErrorMessage(res.status, await res.text(), token));
+    throw new DbError(apiErrorMessage(res.status, text, token), text);
   }
 }

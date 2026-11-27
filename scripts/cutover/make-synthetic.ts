@@ -210,12 +210,10 @@ function writeDump(
     writeTable(dir, table, rows);
     counts[table] = rows.length;
   }
-  if (parts.tables) writeJson(path.join(dir, "sequences.json"), []);
   writeJson(path.join(dir, "manifest.json"), {
     ...label,
     exportedAt: new Date().toISOString(),
     counts,
-    sequences: 0,
   });
   return counts;
 }

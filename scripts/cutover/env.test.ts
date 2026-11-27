@@ -56,4 +56,13 @@ describe("env", () => {
     const { required } = await import("./lib/env");
     expect(required("CUTOVER_PRECEDENCE")).toBe("from-shell");
   });
+
+  it("refuses the default secrets file outside the main checkout unless CUTOVER_ENV is explicit", async () => {
+    const { checkSecretsSource } = await import("./lib/env");
+    expect(() => checkSecretsSource({ explicit: false, isMain: false, purpose: "merge-users" })).toThrow(
+      /not run from the main checkout; set CUTOVER_ENV/,
+    );
+    expect(() => checkSecretsSource({ explicit: false, isMain: true, purpose: "merge-users" })).not.toThrow();
+    expect(() => checkSecretsSource({ explicit: true, isMain: false, purpose: "export --local" })).not.toThrow();
+  });
 });

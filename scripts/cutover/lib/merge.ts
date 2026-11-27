@@ -155,14 +155,16 @@ export function mergeUsers(input: MergeInput): MergeResult {
   const todById = new Map(input.todaily.users.map((u) => [u.id, u] as const));
   const collidingEmails = new Set<string>();
   let collisionCount = 0;
-  for (const [key, user] of dyn) {
+  // Every DynastyFF user is checked, including users without an email: a shared id is the same person only when both
+  // rows carry the same non-empty email.
+  for (const user of input.dynastyff.users) {
     const other = todById.get(user.id);
-    if (other && normalizeEmail(other.email) !== key) {
-      collisionCount++;
-      collidingEmails.add(key);
-      const otherKey = normalizeEmail(other.email);
-      if (otherKey) collidingEmails.add(otherKey);
-    }
+    if (!other) continue;
+    const keyA = normalizeEmail(user.email);
+    const keyB = normalizeEmail(other.email);
+    if (keyA !== null && keyA === keyB) continue;
+    collisionCount++;
+    for (const key of [keyA, keyB]) if (key) collidingEmails.add(key);
   }
   if (collisionCount > 0) {
     throw new MergeError(

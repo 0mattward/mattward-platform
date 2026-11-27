@@ -1,5 +1,6 @@
 import { execFileSync } from "node:child_process";
 import postgres from "postgres";
+import { dbErrorFrom } from "./errors";
 import type { Row } from "./types";
 
 let sql: postgres.Sql | undefined;
@@ -25,8 +26,12 @@ export function localDbUrl(): string {
 /** Runs SQL on the local stack with the simple query protocol, so several statements run in one call. */
 export async function localQuery(text: string): Promise<Row[]> {
   sql ??= postgres(localDbUrl(), { max: 1, prepare: false, onnotice: () => undefined, connect_timeout: 10 });
-  const rows = await sql.unsafe(text).simple();
-  return [...rows] as Row[];
+  try {
+    const rows = await sql.unsafe(text).simple();
+    return [...rows] as Row[];
+  } catch (err) {
+    throw dbErrorFrom(err);
+  }
 }
 
 export async function closeLocal(): Promise<void> {

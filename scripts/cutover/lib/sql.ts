@@ -76,6 +76,8 @@ export function fkOrder(tables: readonly string[], edges: readonly FkEdge[]): st
 export interface TargetColumn {
   name: string;
   generated: boolean;
+  /** NOT NULL, no default, not generated: an insert that omits it fails. */
+  required?: boolean;
 }
 
 export interface ColumnPlan {
@@ -85,6 +87,8 @@ export interface ColumnPlan {
   dropped: string[];
   /** Writable target columns the source does not carry. They take their defaults. Reported by name. */
   missing: string[];
+  /** The subset of `missing` that would make the insert fail (required columns). */
+  blocking: string[];
 }
 
 /** Intersects the source keys with the writable target columns. Generated columns are never inserted. */
@@ -93,13 +97,30 @@ export function planColumns(
   sourceKeys: ReadonlySet<string>,
   forced: readonly string[] = [],
 ): ColumnPlan {
-  const writable = target.filter((c) => !c.generated).map((c) => c.name);
-  const writableSet = new Set(writable);
+  const writable = target.filter((c) => !c.generated);
+  const writableNames = writable.map((c) => c.name);
+  const writableSet = new Set(writableNames);
+  const requiredSet = new Set(writable.filter((c) => c.required).map((c) => c.name));
   const forcedSet = new Set(forced);
-  const columns = writable.filter((n) => sourceKeys.has(n) || forcedSet.has(n));
+  const columns = writableNames.filter((n) => sourceKeys.has(n) || forcedSet.has(n));
   const dropped = [...sourceKeys].filter((k) => !writableSet.has(k)).sort();
-  const missing = writable.filter((n) => !sourceKeys.has(n) && !forcedSet.has(n)).sort();
-  return { columns, dropped, missing };
+  const missing = writableNames.filter((n) => !sourceKeys.has(n) && !forcedSet.has(n)).sort();
+  const blocking = missing.filter((n) => requiredSet.has(n));
+  return { columns, dropped, missing, blocking };
+}
+
+/**
+ * Failures of one table's plan, as text naming columns only. `allowedDropped` lists source keys that may be absent
+ * from the target (the auth exceptions). An empty result means the table may load.
+ */
+export function schemaProblems(label: string, plan: ColumnPlan, allowedDropped: readonly string[] = []): string[] {
+  const problems: string[] = [];
+  const unexpected = plan.dropped.filter((k) => !allowedDropped.includes(k));
+  if (unexpected.length > 0) problems.push(`${label}: source columns the target lacks: ${unexpected.join(", ")}`);
+  if (plan.blocking.length > 0) {
+    problems.push(`${label}: target NOT NULL columns without defaults that the source lacks: ${plan.blocking.join(", ")}`);
+  }
+  return problems;
 }
 
 /** Union of the keys across all rows of a dump table. */
@@ -109,23 +130,16 @@ export function keyUnion(rows: readonly Record<string, unknown>[]): Set<string> 
   return keys;
 }
 
-/** Splits rows into batches of at most `maxRows` rows and about `maxBytes` of JSON each. A single oversized row gets its own batch. */
-export function batchRows<T>(rows: readonly T[], maxRows = 1000, maxBytes = 1_000_000): T[][] {
-  const batches: T[][] = [];
-  let current: T[] = [];
-  let bytes = 0;
-  for (const row of rows) {
-    const size = Buffer.byteLength(JSON.stringify(row)) + 1;
-    if (current.length > 0 && (current.length >= maxRows || bytes + size > maxBytes)) {
-      batches.push(current);
-      current = [];
-      bytes = 0;
-    }
-    current.push(row);
-    bytes += size;
+export const DEFAULT_MAX_SINGLE_TX_BYTES = 8 * 1024 * 1024;
+
+/** MAX_SINGLE_TX_BYTES from the environment, or the default. Rejects anything that is not a positive whole number. */
+export function maxSingleTxBytes(raw: string | undefined): number {
+  if (raw === undefined || raw.trim() === "") return DEFAULT_MAX_SINGLE_TX_BYTES;
+  const text = raw.trim();
+  if (!/^\d+$/.test(text) || Number(text) <= 0) {
+    throw new Error("MAX_SINGLE_TX_BYTES must be a positive whole number of bytes");
   }
-  if (current.length > 0) batches.push(current);
-  return batches;
+  return Number(text);
 }
 
 export interface InsertColumn {
@@ -138,19 +152,25 @@ export function plainColumns(names: readonly string[]): InsertColumn[] {
 }
 
 /**
- * One transaction: replica mode (user triggers and FK checks skipped, so exported values such as joined_on survive),
- * then the insert from the jsonb_populate_recordset of the target row type. Each call is its own transaction.
+ * One insert statement (no transaction keywords). The rows come from jsonb_populate_recordset of the target row type,
+ * so Postgres casts each JSON value to its column type (numeric columns arrive as text, see exportSelectList).
  */
-export function buildInsert(schema: string, table: string, columns: readonly InsertColumn[], literal: string): string {
+export function insertStatement(schema: string, table: string, columns: readonly InsertColumn[], literal: string): string {
   if (columns.length === 0) throw new Error(`no insertable columns for ${schema}.${table}`);
   const target = qualified(schema, table);
   return [
-    "begin;",
-    "set local session_replication_role = replica;",
     `insert into ${target} (${columns.map((c) => quoteIdent(c.name)).join(", ")}) overriding system value`,
     `select ${columns.map((c) => c.expr).join(", ")} from jsonb_populate_recordset(null::${target}, ${literal}) as r;`,
-    "commit;",
   ].join("\n");
+}
+
+/**
+ * The whole load as ONE transaction: replica mode (user triggers and FK checks skipped, so exported values such as
+ * joined_on survive), then the statements in order (optional truncates, then the inserts). Any failure rolls it all back.
+ */
+export function buildLoadScript(statements: readonly string[]): string {
+  if (statements.length === 0) throw new Error("nothing to load");
+  return ["begin;", "set local session_replication_role = replica;", ...statements, "commit;"].join("\n");
 }
 
 /** Columns that GoTrue forbids as NULL (or that the export must not carry). Forced to a fixed value. */
@@ -178,6 +198,12 @@ export const AUTH_USER_COALESCE: Readonly<Record<string, string>> = {
   is_anonymous: "false",
 };
 
+/** Source keys that may be absent from the target on purpose: generated columns that GoTrue derives. Nothing else. */
+export const AUTH_ALLOWED_DROPPED: Readonly<Record<"users" | "identities", readonly string[]>> = {
+  users: ["confirmed_at"],
+  identities: ["email"],
+};
+
 export function authUserColumns(
   target: readonly TargetColumn[],
   sourceKeys: ReadonlySet<string>,
@@ -194,14 +220,50 @@ export function authUserColumns(
   return { plan, columns };
 }
 
+/** Truncate statements (no transaction keywords) for a forced local reload. */
+export function truncateStatements(authTables: readonly string[], todailyTables: readonly string[]): string[] {
+  const out: string[] = [];
+  if (authTables.length > 0) {
+    out.push(`truncate table ${authTables.map((t) => qualified("auth", t)).join(", ")} cascade;`);
+  }
+  if (todailyTables.length > 0) {
+    out.push(`truncate table ${todailyTables.map((t) => qualified("todaily", t)).join(", ")} restart identity cascade;`);
+  }
+  return out;
+}
+
 export function countSql(schema: string, table: string): string {
   return `select count(*)::int as n from ${qualified(schema, table)}`;
 }
 
-export function pageSql(schema: string, table: string, orderBy: string, limit: number, offset: number): string {
+const NUMERIC_TYPES = new Set(["numeric", "decimal"]);
+
+/**
+ * The select list for an export: numeric columns as text, so no digit is lost in JSON (JavaScript doubles). Every other
+ * column is taken as it is. Postgres casts the text back to numeric on import.
+ */
+export function exportSelectList(columns: readonly { name: string; type: string }[]): string {
+  if (columns.length === 0) throw new Error("no columns to export");
+  return columns
+    .map((c) => {
+      const q = quoteIdent(c.name);
+      return NUMERIC_TYPES.has(c.type) ? `${q}::text as ${q}` : q;
+    })
+    .join(", ");
+}
+
+/** One page of a table as a JSON array. Ordering is by primary key so pages never overlap. */
+export function pageSql(
+  schema: string,
+  table: string,
+  selectList: string,
+  orderBy: string,
+  limit: number,
+  offset: number,
+): string {
   return [
-    "select coalesce(jsonb_agg(x), '[]'::jsonb) as j from (",
-    `select to_jsonb(t) as x from ${qualified(schema, table)} t order by ${orderBy} limit ${limit} offset ${offset}`,
+    "select coalesce(jsonb_agg(to_jsonb(s)), '[]'::jsonb) as j from (",
+    `select ${selectList} from ${qualified(schema, table)} order by ${orderBy} limit ${limit} offset ${offset}`,
     ") s",
   ].join(" ");
 }
@@ -231,29 +293,6 @@ export function orphanSql(fk: FkDetail): string {
   ].join(" ");
 }
 
-export function sequenceResetSql(schema: string, table: string, column: string): string {
-  const target = qualified(schema, table);
-  const col = quoteIdent(column);
-  return [
-    `select setval(pg_get_serial_sequence(${quoteLiteral(target)}, ${quoteLiteral(column)}),`,
-    `coalesce(max(${col}), 1), max(${col}) is not null) as v from ${target}`,
-  ].join(" ");
-}
-
-export function truncateSql(authTables: readonly string[], todailyTables: readonly string[]): string {
-  const parts = ["begin;"];
-  if (authTables.length > 0) {
-    parts.push(`truncate table ${authTables.map((t) => qualified("auth", t)).join(", ")} cascade;`);
-  }
-  if (todailyTables.length > 0) {
-    parts.push(
-      `truncate table ${todailyTables.map((t) => qualified("todaily", t)).join(", ")} restart identity cascade;`,
-    );
-  }
-  parts.push("commit;");
-  return parts.join("\n");
-}
-
 // Catalog queries. Each returns plain text and numeric columns so Management API and postgres.js agree on shapes.
 
 export const AUTH_TRIGGERS_SQL = `
@@ -273,6 +312,11 @@ export const PUBLIC_TABLES_SQL = `
 select table_name::text as table_name from information_schema.tables
 where table_schema = 'public' and table_type = 'BASE TABLE' order by table_name`;
 
+export const PUBLIC_COLUMNS_SQL = `
+select table_name::text as table_name, column_name::text as column_name, data_type::text as data_type
+from information_schema.columns
+where table_schema = 'public' order by table_name, ordinal_position`;
+
 export const PUBLIC_PRIMARY_KEYS_SQL = `
 select kcu.table_name::text as table_name, kcu.column_name::text as column_name
 from information_schema.table_constraints tc
@@ -283,13 +327,11 @@ join information_schema.key_column_usage kcu
 where tc.constraint_type = 'PRIMARY KEY' and tc.table_schema = 'public'
 order by kcu.table_name, kcu.ordinal_position`;
 
-export const SEQUENCES_SQL = `
-select sequencename::text as name, last_value::text as last_value
-from pg_sequences where schemaname = 'public' order by sequencename`;
-
 export const TARGET_COLUMNS_SQL = `
 select table_schema::text as table_schema, table_name::text as table_name,
-       column_name::text as column_name, is_generated::text as is_generated
+       column_name::text as column_name, is_generated::text as is_generated,
+       is_identity::text as is_identity, is_nullable::text as is_nullable,
+       (column_default is not null)::text as has_default
 from information_schema.columns
 where table_schema = 'todaily' or (table_schema = 'auth' and table_name in ('users', 'identities'))
 order by table_schema, table_name, ordinal_position`;
@@ -323,6 +365,7 @@ join pg_namespace pn on pn.oid = p.relnamespace
 where k.contype = 'f' and cn.nspname in ('todaily', 'auth') and pn.nspname in ('todaily', 'auth')
 order by cn.nspname, c.relname, k.conname`;
 
+/** Serial and identity columns. The import does not reset sequences, so any row here stops the import. */
 export const IDENTITY_COLUMNS_SQL = `
 select table_name::text as table_name, column_name::text as column_name
 from information_schema.columns

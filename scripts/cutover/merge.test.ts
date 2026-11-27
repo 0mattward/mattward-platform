@@ -118,6 +118,19 @@ describe("mergeUsers", () => {
     expect(err.offendingEmails).toContain("a@example.test");
   });
 
+  it("fails when a DynastyFF user without an email shares an id with a todaily user", () => {
+    const input = baseInput();
+    input.dynastyff = source([user(D_OWNER, OWNER), { id: T_A, email: null, created_at: "2026-03-01T00:00:00.000Z" }]);
+    expectMergeError(() => mergeUsers(input), "id_collision");
+  });
+
+  it("fails when a shared id has no email on the todaily side either", () => {
+    const input = baseInput();
+    input.todaily = source([user(T_OWNER, OWNER), { id: T_A, email: null, created_at: "2026-03-01T00:00:00.000Z" }]);
+    input.dynastyff = source([user(D_OWNER, OWNER), { id: T_A, email: null, created_at: "2026-03-01T00:00:00.000Z" }]);
+    expectMergeError(() => mergeUsers(input), "id_collision");
+  });
+
   it("drops the DynastyFF duplicate's identities and keeps the other users' identities", () => {
     const result = mergeUsers(baseInput());
     const providerIds = result.identities.map((i) => i.provider_id).sort();

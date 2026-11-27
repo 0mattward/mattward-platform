@@ -1,19 +1,21 @@
 import { describe, expect, it } from "vitest";
 import {
   authUserColumns,
-  batchRows,
-  buildInsert,
+  buildLoadScript,
   dollarQuote,
+  exportSelectList,
   fkOrder,
+  insertStatement,
   jsonbLiteral,
+  maxSingleTxBytes,
   orphanSql,
   pageSql,
   pickDollarTag,
   planColumns,
   plainColumns,
   quoteIdent,
-  sequenceResetSql,
-  truncateSql,
+  schemaProblems,
+  truncateStatements,
   type TargetColumn,
 } from "./lib/sql";
 
@@ -81,10 +83,10 @@ describe("fkOrder", () => {
 
 describe("column planning", () => {
   const target: TargetColumn[] = [
-    { name: "id", generated: false },
+    { name: "id", generated: false, required: true },
     { name: "email", generated: false },
     { name: "confirmed_at", generated: true },
-    { name: "created_at", generated: false },
+    { name: "created_at", generated: false, required: true },
   ];
 
   it("inserts only target columns present in the source, never generated ones", () => {
@@ -100,25 +102,63 @@ describe("column planning", () => {
     expect(plan.missing).toEqual(["email"]);
   });
 
+  it("reports a missing NOT NULL column without default as blocking, and a nullable one as not", () => {
+    const plan = planColumns(target, new Set(["email"]));
+    expect(plan.blocking).toEqual(["created_at", "id"]);
+    const optional = planColumns([{ name: "note", generated: false }], new Set<string>());
+    expect(optional.blocking).toEqual([]);
+    expect(optional.missing).toEqual(["note"]);
+  });
+
   it("quotes identifiers", () => {
     expect(quoteIdent('we"ird')).toBe('"we""ird"');
   });
+});
 
-  it("builds an insert that uses replica mode inside begin and commit", () => {
-    const sqlText = buildInsert("todaily", "profiles", plainColumns(["id", "username"]), "$jx$[]$jx$::jsonb");
-    expect(sqlText.split("\n")[0]).toBe("begin;");
-    expect(sqlText).toContain("set local session_replication_role = replica;");
-    expect(sqlText).toContain('insert into "todaily"."profiles" ("id", "username") overriding system value');
-    expect(sqlText).toContain('select r."id", r."username" from jsonb_populate_recordset(null::"todaily"."profiles", $jx$[]$jx$::jsonb) as r;');
-    expect(sqlText.trim().endsWith("commit;")).toBe(true);
+describe("schema problems", () => {
+  it("is empty when the source only lacks columns with defaults", () => {
+    const plan = planColumns(
+      [
+        { name: "id", generated: false, required: true },
+        { name: "joined_on", generated: false },
+      ],
+      new Set(["id"]),
+    );
+    expect(schemaProblems("todaily.x", plan)).toEqual([]);
   });
 
-  it("refuses an insert with no columns", () => {
-    expect(() => buildInsert("todaily", "profiles", [], "$j$[]$j$::jsonb")).toThrow(/no insertable columns/);
+  it("fails when the source has a column the target lacks, naming the column only", () => {
+    const plan = planColumns([{ name: "id", generated: false }], new Set(["id", "new_col"]));
+    expect(schemaProblems("todaily.x", plan)).toEqual(["todaily.x: source columns the target lacks: new_col"]);
+  });
+
+  it("fails when a required target column is missing from the source", () => {
+    const plan = planColumns(
+      [
+        { name: "id", generated: false },
+        { name: "must_have", generated: false, required: true },
+      ],
+      new Set(["id"]),
+    );
+    expect(schemaProblems("todaily.x", plan)[0]).toContain("must_have");
+  });
+
+  it("allows only the listed auth keys to be dropped", () => {
+    const plan = planColumns(
+      [
+        { name: "id", generated: false },
+        { name: "confirmed_at", generated: true },
+      ],
+      new Set(["id", "confirmed_at", "surprise"]),
+    );
+    expect(schemaProblems("auth.users", plan, ["confirmed_at"])).toEqual([
+      "auth.users: source columns the target lacks: surprise",
+    ]);
+    expect(schemaProblems("auth.users", planColumns(plan.columns.map((c) => ({ name: c, generated: false })), new Set(["id"])), ["confirmed_at"])).toEqual([]);
   });
 });
 
-describe("auth.users insert", () => {
+describe("auth.users columns", () => {
   const authTarget: TargetColumn[] = [
     "instance_id", "id", "aud", "role", "email", "encrypted_password", "email_confirmed_at",
     "confirmation_token", "recovery_token", "email_change_token_new", "email_change",
@@ -152,28 +192,64 @@ describe("auth.users insert", () => {
   });
 });
 
-describe("batching", () => {
-  it("splits by row count", () => {
-    const batches = batchRows([1, 2, 3, 4, 5], 2, 1_000_000);
-    expect(batches).toEqual([[1, 2], [3, 4], [5]]);
+describe("one-transaction load", () => {
+  it("wraps every statement in one begin and commit, with replica mode first", () => {
+    const first = insertStatement("todaily", "profiles", plainColumns(["id", "username"]), "$jx$[]$jx$::jsonb");
+    const second = insertStatement("auth", "users", plainColumns(["id"]), "$jy$[]$jy$::jsonb");
+    const script = buildLoadScript([first, second]);
+    const lines = script.split("\n");
+    expect(lines[0]).toBe("begin;");
+    expect(lines[1]).toBe("set local session_replication_role = replica;");
+    expect(lines[lines.length - 1]).toBe("commit;");
+    expect(script.match(/\bbegin;/g)).toHaveLength(1);
+    expect(script.match(/\bcommit;/g)).toHaveLength(1);
+    expect(script).toContain('insert into "todaily"."profiles" ("id", "username") overriding system value');
+    expect(script).toContain('select r."id", r."username" from jsonb_populate_recordset(null::"todaily"."profiles", $jx$[]$jx$::jsonb) as r;');
+    expect(script.indexOf('"auth"."users"')).toBeGreaterThan(script.indexOf("replica"));
   });
 
-  it("splits by bytes and keeps an oversized row alone", () => {
-    const big = "x".repeat(100);
-    const batches = batchRows([big, "y", big], 1000, 60);
-    expect(batches).toEqual([[big], ["y"], [big]]);
+  it("refuses an insert with no columns, and an empty load", () => {
+    expect(() => insertStatement("todaily", "profiles", [], "$j$[]$j$::jsonb")).toThrow(/no insertable columns/);
+    expect(() => buildLoadScript([])).toThrow(/nothing to load/);
   });
 
-  it("returns no batches for no rows", () => {
-    expect(batchRows([])).toEqual([]);
+  it("truncates auth and todaily tables for a forced local reload", () => {
+    const statements = truncateStatements(["users", "identities"], ["profiles"]);
+    expect(statements).toEqual([
+      'truncate table "auth"."users", "auth"."identities" cascade;',
+      'truncate table "todaily"."profiles" restart identity cascade;',
+    ]);
+    const script = buildLoadScript([...statements, "select 1;"]);
+    expect(script.startsWith("begin;")).toBe(true);
+  });
+
+  it("reads MAX_SINGLE_TX_BYTES with an 8 MB default and rejects bad values", () => {
+    expect(maxSingleTxBytes(undefined)).toBe(8 * 1024 * 1024);
+    expect(maxSingleTxBytes("1000")).toBe(1000);
+    expect(() => maxSingleTxBytes("0")).toThrow(/MAX_SINGLE_TX_BYTES/);
+    expect(() => maxSingleTxBytes("8MB")).toThrow(/MAX_SINGLE_TX_BYTES/);
   });
 });
 
-describe("SQL builders", () => {
-  it("pages with order and offset", () => {
-    expect(pageSql("public", "results", '"id"', 5000, 10000)).toContain(
-      'from "public"."results" t order by "id" limit 5000 offset 10000',
-    );
+describe("export SQL", () => {
+  it("casts numeric and decimal columns to text and keeps the rest", () => {
+    const list = exportSelectList([
+      { name: "id", type: "uuid" },
+      { name: "price", type: "numeric" },
+      { name: "fee", type: "decimal" },
+      { name: "note", type: "text" },
+    ]);
+    expect(list).toBe('"id", "price"::text as "price", "fee"::text as "fee", "note"');
+  });
+
+  it("refuses an empty column list", () => {
+    expect(() => exportSelectList([])).toThrow(/no columns/);
+  });
+
+  it("pages with the select list, order and offset", () => {
+    const text = pageSql("public", "results", '"id", "price"::text as "price"', '"id"', 1000, 2000);
+    expect(text).toContain('select "id", "price"::text as "price" from "public"."results" order by "id" limit 1000 offset 2000');
+    expect(text).toContain("to_jsonb(s)");
   });
 
   it("writes an orphan check that skips NULL keys", () => {
@@ -187,19 +263,5 @@ describe("SQL builders", () => {
     });
     expect(text).toContain('where c."user_id" is not null');
     expect(text).toContain('not exists (select 1 from "todaily"."profiles" p where p."id" = c."user_id")');
-  });
-
-  it("resets a sequence to the maximum value", () => {
-    const text = sequenceResetSql("todaily", "groups", "id");
-    expect(text).toContain("pg_get_serial_sequence('\"todaily\".\"groups\"', 'id')");
-    expect(text).toContain('coalesce(max("id"), 1), max("id") is not null)');
-  });
-
-  it("truncates auth and todaily tables in one transaction", () => {
-    const text = truncateSql(["users", "identities"], ["profiles"]);
-    expect(text.startsWith("begin;")).toBe(true);
-    expect(text).toContain('truncate table "auth"."users", "auth"."identities" cascade;');
-    expect(text).toContain('truncate table "todaily"."profiles" restart identity cascade;');
-    expect(text.endsWith("commit;")).toBe(true);
   });
 });

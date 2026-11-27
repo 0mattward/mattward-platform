@@ -1,15 +1,16 @@
 // Loads a merged auth dump and a todaily dump into a target: a new hosted project (--target <ref>) or the local stack.
 // Usage: tsx scripts/cutover/import.ts (--target <ref> | --local [--force-local]) --merge <dir> --todaily <dir>
 //
-// Steps: refuse a non-empty target (--force-local truncates it, local only), auth.users, auth.identities, then the
-// todaily tables in foreign key order. Each batch is its own transaction in replica mode (see lib/sql.ts), so a
-// failure part-way leaves earlier batches committed: rerun against a fresh target. Then sequences are reset and
-// counts and foreign keys are verified. Prints counts and names only; exits 1 on any mismatch.
+// Order of work: read and check everything first (table sets, schema, serial columns, target empty), so a refusal
+// writes nothing. Then ALL inserts (auth.users, auth.identities, every todaily table in FK order) go in ONE transaction
+// with replica mode. A failed load rolls back, so the target stays empty and the import can be rerun. Above
+// MAX_SINGLE_TX_BYTES (default 8 MB) the import refuses before writing. Afterwards: counts and foreign keys are verified.
+// Prints counts and names only; exits 1 on any mismatch.
 import { readdirSync } from "node:fs";
 import path from "node:path";
 import { parseArgs } from "node:util";
-import { required } from "./lib/env";
-import { printTable, readJson, reportError } from "./lib/io";
+import { assertSecretsSource, required } from "./lib/env";
+import { printTable, readJson, reportError, setErrorDir } from "./lib/io";
 import { type AuthIdentity, type AuthUser } from "./lib/merge";
 import { disposeRunner, type Runner, runnerFor } from "./lib/runner";
 import * as sql from "./lib/sql";
@@ -20,7 +21,15 @@ import type { Manifest } from "./lib/io";
 const OLD_REFS = ["cvruvstftjwsanfbxfpd", "ulpinnywqncihutsuvtq"];
 const PROJECT_REF = /^[a-z0-9]{20}$/;
 
-type TargetColumnRow = { table_schema: string; table_name: string; column_name: string; is_generated: string };
+type TargetColumnRow = {
+  table_schema: string;
+  table_name: string;
+  column_name: string;
+  is_generated: string;
+  is_identity: string;
+  is_nullable: string;
+  has_default: string;
+};
 
 interface Check {
   table: string;
@@ -33,24 +42,8 @@ async function countOf(run: Runner, schema: string, table: string): Promise<numb
   return num(rows[0]?.n ?? 0);
 }
 
-async function loadBatches(
-  run: Runner,
-  label: string,
-  schema: string,
-  table: string,
-  rows: readonly Row[],
-  columns: readonly sql.InsertColumn[],
-): Promise<void> {
-  if (rows.length === 0) return;
-  const batches = sql.batchRows(rows);
-  for (const batch of batches) {
-    await run(sql.buildInsert(schema, table, columns, sql.jsonbLiteral(batch)));
-  }
-  console.log(`${label}: ${rows.length} rows in ${batches.length} batch(es)`);
-}
-
 function reportPlan(label: string, plan: sql.ColumnPlan): void {
-  if (plan.dropped.length > 0) console.log(`${label}: source keys not loaded (not writable in target): ${plan.dropped.join(", ")}`);
+  if (plan.dropped.length > 0) console.log(`${label}: allowed source keys not loaded: ${plan.dropped.join(", ")}`);
   if (plan.missing.length > 0) console.log(`${label}: target columns not in source (defaults used): ${plan.missing.join(", ")}`);
 }
 
@@ -67,6 +60,7 @@ async function main(): Promise<void> {
   });
   if (values.local === (values.target !== undefined)) throw new Error("pass exactly one of --target <ref> or --local");
   if (values["force-local"] && !values.local) throw new Error("--force-local is only valid with --local");
+  if (values.local) assertSecretsSource("import --local");
   if (values.target !== undefined) {
     if (!PROJECT_REF.test(values.target)) throw new Error("invalid --target ref");
     if (OLD_REFS.includes(values.target)) throw new Error("refusing to import into an old project");
@@ -75,6 +69,8 @@ async function main(): Promise<void> {
   if (!values.merge || !values.todaily) throw new Error("usage: --merge <dir> --todaily <dir>");
   const mergeDir = values.merge;
   const todailyDir = values.todaily;
+  setErrorDir(todailyDir);
+  const maxBytes = sql.maxSingleTxBytes(process.env.MAX_SINGLE_TX_BYTES);
 
   const run = runnerFor(values.local ? { local: true } : { local: false, ref: values.target ?? "" });
   try {
@@ -103,10 +99,42 @@ async function main(): Promise<void> {
     if (dumpOnly.length > 0 || targetOnly.length > 0) {
       throw new Error(`table sets differ: dump only [${dumpOnly.join(", ")}], target only [${targetOnly.join(", ")}]`);
     }
-    const colsOf = (schema: string, table: string) =>
+    const colsOf = (schema: string, table: string): sql.TargetColumn[] =>
       targetCols
         .filter((c) => c.table_schema === schema && c.table_name === table)
-        .map((c) => ({ name: c.column_name, generated: c.is_generated === "ALWAYS" }));
+        .map((c) => ({
+          name: c.column_name,
+          generated: c.is_generated === "ALWAYS",
+          required: c.is_nullable === "NO" && c.has_default !== "true" && c.is_generated !== "ALWAYS" && c.is_identity !== "YES",
+        }));
+
+    // No serial or identity column in todaily: the load does not reset sequences (all keys are uuid).
+    const sequenced = await run(sql.IDENTITY_COLUMNS_SQL);
+    if (sequenced.length > 0) {
+      const names = sequenced.map((r) => `${str(r.table_name)}.${str(r.column_name)}`).join(", ");
+      throw new Error(`todaily has serial or identity columns (${names}); this import does not reset sequences`);
+    }
+
+    // Plans for every table, before anything is written. Problems name columns only.
+    const usersKeys = new Set(users.flatMap((u) => Object.keys(u)));
+    const authUsers = sql.authUserColumns(colsOf("auth", "users"), usersKeys);
+    const identityKeys = new Set(identities.flatMap((i) => Object.keys(i)));
+    const identityPlan = sql.planColumns(colsOf("auth", "identities"), identityKeys);
+    const edges = (await run(sql.TODAILY_FK_EDGES_SQL)).map((r) => ({ child: str(r.child), parent: str(r.parent) }));
+    const order = sql.fkOrder(targetTables, edges);
+    const todailyPlans = new Map<string, sql.ColumnPlan>();
+    for (const table of order) {
+      const keys = sql.keyUnion(tableRows.get(table) ?? []);
+      todailyPlans.set(table, sql.planColumns(colsOf("todaily", table), keys));
+    }
+    const problems = [
+      ...sql.schemaProblems("auth.users", authUsers.plan, sql.AUTH_ALLOWED_DROPPED.users),
+      ...sql.schemaProblems("auth.identities", identityPlan, sql.AUTH_ALLOWED_DROPPED.identities),
+      ...[...todailyPlans].flatMap(([t, p]) => sql.schemaProblems(`todaily.${t}`, p)),
+    ];
+    if (problems.length > 0) {
+      throw new Error(`schema check failed, nothing written:\n${problems.join("\n")}`);
+    }
 
     // Target must be empty, unless this is a local rehearsal that asks to be wiped.
     const nonEmpty: string[] = [];
@@ -116,42 +144,44 @@ async function main(): Promise<void> {
       ...targetTables.map((t): [string, string] => ["todaily", t]),
     ];
     for (const [schema, table] of pairs) {
-      const n = await countOf(run, schema, table);
-      if (n > 0) nonEmpty.push(`${schema}.${table}`);
+      if ((await countOf(run, schema, table)) > 0) nonEmpty.push(`${schema}.${table}`);
     }
+    const statements: string[] = [];
     if (nonEmpty.length > 0) {
       if (!(values.local && values["force-local"])) {
         throw new Error(`target is not empty (${nonEmpty.join(", ")}); refusing to import`);
       }
-      await run(sql.truncateSql(["users", "identities"], targetTables));
-      console.log(`local target truncated (${nonEmpty.length} non-empty tables)`);
+      statements.push(...sql.truncateStatements(["users", "identities"], targetTables));
+      console.log(`local target will be truncated (${nonEmpty.length} non-empty tables), in the same transaction`);
     }
 
-    // auth.users and auth.identities.
-    const usersKeys = new Set(users.flatMap((u) => Object.keys(u)));
-    const authUsers = sql.authUserColumns(colsOf("auth", "users"), usersKeys);
+    // The single load: auth, then todaily in FK order.
     reportPlan("auth.users", authUsers.plan);
-    await loadBatches(run, "auth.users", "auth", "users", users, authUsers.columns);
-
-    const identityKeys = new Set(identities.flatMap((i) => Object.keys(i)));
-    const identityPlan = sql.planColumns(colsOf("auth", "identities"), identityKeys);
     reportPlan("auth.identities", identityPlan);
-    await loadBatches(run, "auth.identities", "auth", "identities", identities, sql.plainColumns(identityPlan.columns));
-
-    // todaily tables, parents first.
-    const edges = (await run(sql.TODAILY_FK_EDGES_SQL)).map((r) => ({ child: str(r.child), parent: str(r.parent) }));
-    const order = sql.fkOrder(targetTables, edges);
+    if (users.length > 0) statements.push(sql.insertStatement("auth", "users", authUsers.columns, sql.jsonbLiteral(users)));
+    if (identities.length > 0) {
+      statements.push(
+        sql.insertStatement("auth", "identities", sql.plainColumns(identityPlan.columns), sql.jsonbLiteral(identities)),
+      );
+    }
     for (const table of order) {
       const rows = tableRows.get(table) ?? [];
-      const plan = sql.planColumns(colsOf("todaily", table), sql.keyUnion(rows));
+      const plan = todailyPlans.get(table);
+      if (!plan) throw new Error(`no plan for todaily.${table}`);
       reportPlan(`todaily.${table}`, plan);
-      await loadBatches(run, `todaily.${table}`, "todaily", table, rows, sql.plainColumns(plan.columns));
+      if (rows.length === 0) continue;
+      statements.push(sql.insertStatement("todaily", table, sql.plainColumns(plan.columns), sql.jsonbLiteral(rows)));
     }
-
-    // Sequences: every identity or serial column in todaily follows its maximum value.
-    for (const row of await run(sql.IDENTITY_COLUMNS_SQL)) {
-      await run(sql.sequenceResetSql("todaily", str(row.table_name), str(row.column_name)));
+    const script = sql.buildLoadScript(statements);
+    const size = Buffer.byteLength(script);
+    if (size > maxBytes) {
+      throw new Error(
+        `the load is ${size} bytes, above MAX_SINGLE_TX_BYTES (${maxBytes}); nothing was written. ` +
+          "The load is one transaction by design; raise the cap only after checking the data is that small.",
+      );
     }
+    await run(script);
+    console.log(`loaded in one transaction: ${size} bytes, ${statements.length} statement(s)`);
 
     // Verification: counts against the manifests, and every foreign key in todaily and auth must hold.
     const checks: Check[] = [
@@ -187,7 +217,7 @@ async function main(): Promise<void> {
       all.map((c) => [c.table, c.expected, c.actual, c.expected === c.actual ? "ok" : "MISMATCH"]),
     );
     if (failed.length > 0) {
-      console.error(`FAIL: ${failed.length} check(s) mismatched`);
+      console.error(`FAIL: ${failed.length} check(s) mismatched; the load is committed, see RUNBOOK R1`);
       process.exitCode = 1;
     } else {
       console.log(`PASS: ${all.length} checks`);

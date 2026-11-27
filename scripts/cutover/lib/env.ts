@@ -23,6 +23,40 @@ export function mainCheckoutRoot(cwd: string = process.cwd()): string {
   return cwd;
 }
 
+function normalise(p: string): string {
+  return path.resolve(p).split(path.sep).join("/").toLowerCase();
+}
+
+/** True when the working directory is the main checkout (its repository top level). Fails closed: false if git fails. */
+export function isMainCheckout(cwd: string = process.cwd()): boolean {
+  try {
+    const top = execFileSync("git", ["rev-parse", "--path-format=absolute", "--show-toplevel"], {
+      cwd,
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "ignore"],
+    }).trim();
+    return top !== "" && normalise(top) === normalise(mainCheckoutRoot(cwd));
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Decides whether a command may read the default secrets file. Outside the main checkout the default file (the real
+ * secrets) is refused unless CUTOVER_ENV names a file explicitly. Pure, so it can be tested.
+ */
+export function checkSecretsSource(opts: { explicit: boolean; isMain: boolean; purpose: string }): void {
+  if (opts.explicit || opts.isMain) return;
+  throw new Error(
+    `${opts.purpose} is not run from the main checkout; set CUTOVER_ENV to a secrets file explicitly (the default file is refused here)`,
+  );
+}
+
+/** Call before any command that is local-only (or merge-users) so the default secrets file is never read from a worktree. */
+export function assertSecretsSource(purpose: string, cwd: string = process.cwd()): void {
+  checkSecretsSource({ explicit: Boolean(process.env.CUTOVER_ENV), isMain: isMainCheckout(cwd), purpose });
+}
+
 /** CUTOVER_ENV overrides the default `<main checkout>/.secrets/cutover.env`. */
 export function secretsFilePath(): string {
   const override = process.env.CUTOVER_ENV;

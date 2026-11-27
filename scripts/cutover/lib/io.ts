@@ -1,14 +1,34 @@
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
+import { DbError, writeRawError } from "./errors";
 import { clip, redact } from "./redact";
+
+let errorDir = path.join(".secrets", "dumps");
+
+/** Directory for last-error.txt: the dump directory of the command that is running. */
+export function setErrorDir(dir: string): void {
+  errorDir = dir;
+}
 
 export function writeJson(file: string, data: unknown): void {
   mkdirSync(path.dirname(file), { recursive: true });
   writeFileSync(file, JSON.stringify(data));
 }
 
+/** Reads a JSON file. A parse error names the file only, never the content around the error. */
 export function readJson<T>(file: string): T {
-  return JSON.parse(readFileSync(file, "utf8")) as T;
+  const name = path.basename(file);
+  let text: string;
+  try {
+    text = readFileSync(file, "utf8");
+  } catch {
+    throw new Error(`cannot read ${name}`);
+  }
+  try {
+    return JSON.parse(text) as T;
+  } catch {
+    throw new Error(`${name} is not valid JSON`);
+  }
 }
 
 export function writeTable(dumpDir: string, table: string, rows: unknown[]): void {
@@ -20,7 +40,6 @@ export interface Manifest {
   ref: string;
   exportedAt: string;
   counts: Record<string, number>;
-  sequences?: number;
 }
 
 /** Prints a plain text table to stdout. Callers pass counts and names only. */
@@ -33,8 +52,16 @@ export function printTable(headers: string[], rows: (string | number)[][]): void
   for (const r of cells.slice(1)) console.log(line(r));
 }
 
-/** Prints an error without its details: the message is redacted and shortened. */
+/**
+ * Prints an error without its details. The message is redacted and shortened. A database error's full response is
+ * written to <error dir>/last-error.txt (under .secrets), never printed.
+ */
 export function reportError(err: unknown, secrets: ReadonlyArray<string | undefined> = []): void {
   const message = err instanceof Error ? err.message : String(err);
-  console.error(`error: ${clip(redact(message, secrets), 600)}`);
+  let hint = "";
+  if (err instanceof DbError) {
+    const file = writeRawError(errorDir, err.raw, secrets);
+    hint = ` (full response: ${file})`;
+  }
+  console.error(`error: ${clip(redact(message, secrets), 600)}${hint}`);
 }

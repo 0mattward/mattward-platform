@@ -4,9 +4,9 @@
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { parseArgs } from "node:util";
-import { required } from "./lib/env";
+import { assertSecretsSource, required } from "./lib/env";
 import { type AuthIdentity, type AuthUser, MergeError, mergeUsers } from "./lib/merge";
-import { type Manifest, printTable, readJson, reportError, writeJson } from "./lib/io";
+import { type Manifest, printTable, readJson, reportError, setErrorDir, writeJson } from "./lib/io";
 
 function loadSource(dir: string): { users: AuthUser[]; identities: AuthIdentity[] } {
   const users = readJson<AuthUser[]>(path.join(dir, "auth_users.json"));
@@ -31,9 +31,12 @@ function main(): void {
     throw new Error("usage: --todaily <dir> --dynastyff <dir> --out <dir>");
   }
   const out = values.out;
+  setErrorDir(out);
   mkdirSync(out, { recursive: true });
   const errorFile = path.join(out, "merge-error.json");
   rmSync(errorFile, { force: true });
+  // OWNER_EMAIL is read from the secrets file: outside the main checkout that file must be named explicitly.
+  assertSecretsSource("merge-users");
 
   const todaily = loadSource(values.todaily);
   const dynastyff = loadSource(values.dynastyff);
