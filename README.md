@@ -29,7 +29,7 @@ npx -y supabase@3.4.0 start     # local Supabase stack (see note below)
 npx -y supabase@3.4.0 db reset  # apply migrations to the local stack
 ```
 
-Local Supabase: the CLI config is `supabase/config.jsonc` (the 3.4.0 CLI generates JSONC rather than TOML). The project id is `mattward-platform`. Do not run two local stacks at once: each app's CLI config should use its own port range.
+Local Supabase: the CLI config is `supabase/config.jsonc` (the 3.4.0 CLI generates JSONC rather than TOML). The project id is `mattward-platform`.
 
 ## Releasing the auth package
 
