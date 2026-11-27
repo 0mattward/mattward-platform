@@ -14,38 +14,66 @@ export class DbError extends Error {
 }
 
 // Everything from these markers on is row data or a hint. Only the first line of the ERROR message is printed.
-const CUT = /\b(DETAIL|CONTEXT|LINE|HINT|QUERY)\b|Failing row contains|[\r\n]/;
+// Case-insensitive. DETAIL, CONTEXT, HINT, QUERY and LINE count only when they start a field (a colon or a line number).
+const CUT = /\b(?:detail|context|hint|query|line)\b\s*(?::|\d)|failing row contains|[\r\n]/i;
+
+// A quoted name after one of these words is an identifier (column, relation, constraint), not data. It stays readable.
+const IDENT_CONTEXT = /\b(?:column|relation|table|constraint|index|sequence|schema|type|function|view|role|database)\s+$/i;
+const QUOTED = /"((?:[^"]|"")*)"/g;
+
+/** Replaces every double-quoted literal with "[value]", except a quoted identifier named after a keyword in IDENT_CONTEXT. */
+export function blankLiterals(text: string): string {
+  return text.replace(QUOTED, (match: string, _inner: string, offset: number, whole: string) =>
+    IDENT_CONTEXT.test(whole.slice(0, offset)) ? match : '"[value]"',
+  );
+}
 
 /**
  * The first line of the `ERROR:` message (or of the whole text when there is no ERROR: prefix), cut before any
- * DETAIL, CONTEXT, LINE, HINT or "Failing row contains". Secrets and personal-looking strings are redacted before
- * the cut, and the trailing "(SQLSTATE nnnnn)" is removed (it is reported separately).
+ * DETAIL, CONTEXT, LINE, HINT, QUERY or "Failing row contains". Literal `\n` escapes become newlines before the cut.
+ * Secrets and personal-looking strings are redacted before the cut. The trailing "(SQLSTATE nnnnn)" is removed (it is
+ * reported separately). Double-quoted values left in the line are blanked to "[value]".
  */
 export function firstErrorLine(text: string, secrets: ReadonlyArray<string | undefined> = []): string {
-  const redacted = redact(text, secrets);
+  const redacted = redact(text.replace(/\\n/g, "\n"), secrets);
   const prefix = /ERROR:\s*/.exec(redacted);
   const body = prefix ? redacted.slice(prefix.index + prefix[0].length) : redacted;
   const cut = CUT.exec(body);
   const line = cut ? body.slice(0, cut.index) : body;
-  return line.replace(/\s*\(SQLSTATE [0-9A-Z]{5}\)\s*$/, "").trim();
+  return blankLiterals(line.replace(/\s*\(SQLSTATE [0-9A-Z]{5}\)\s*$/, "").trim());
 }
 
 export function sqlstateOf(text: string): string | undefined {
   return /SQLSTATE[ :]?([0-9A-Z]{5})/.exec(text)?.[1];
 }
 
+/**
+ * The human message of a Management API body. The API uses `message`, `error` or `formattedError`, and any of them may
+ * be an object with its own `message`. A body that is not JSON is the text itself.
+ */
+export function messageField(body: string): string {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(body);
+  } catch {
+    return body;
+  }
+  if (!parsed || typeof parsed !== "object") return body;
+  const fields = parsed as Record<string, unknown>;
+  for (const key of ["message", "error", "formattedError"]) {
+    const value = fields[key];
+    if (typeof value === "string") return value;
+    if (value && typeof value === "object" && typeof (value as { message?: unknown }).message === "string") {
+      return (value as { message: string }).message;
+    }
+  }
+  return body;
+}
+
 /** Message for a failed Management API call: the HTTP status, the SQLSTATE if any, and the first error line. */
 export function apiErrorMessage(status: number, body: string, token?: string): string {
-  let text = body;
-  try {
-    const parsed: unknown = JSON.parse(body);
-    if (parsed && typeof parsed === "object" && typeof (parsed as { message?: unknown }).message === "string") {
-      text = (parsed as { message: string }).message;
-    }
-  } catch {
-    // Not JSON: the body is the text.
-  }
-  const state = sqlstateOf(text);
+  const text = messageField(body);
+  const state = sqlstateOf(text) ?? sqlstateOf(body);
   const line = firstErrorLine(text, [token]);
   const head = `Management API request failed with HTTP ${status}`;
   return clip(`${head}${state ? `, SQLSTATE ${state}` : ""}${line ? `: ${line}` : ""}`, 300);

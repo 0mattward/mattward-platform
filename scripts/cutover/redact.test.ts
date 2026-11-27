@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { apiErrorMessage, dbErrorFrom, DbError, firstErrorLine, writeRawError } from "./lib/errors";
+import { isSecretsPath, assertDumpDir } from "./lib/io";
 import { clip, redact } from "./lib/redact";
 
 // A realistic Management API body for a unique violation on a profile row: DETAIL carries a phone, a name and an email.
@@ -74,7 +75,60 @@ describe("error text sanitizer", () => {
 
   it("cuts the first line before a LINE marker and drops the SQLSTATE suffix", () => {
     const text = 'ERROR: syntax error at or near "selec" (SQLSTATE 42601)\nLINE 1: selec * from people;';
-    expect(firstErrorLine(text)).toBe('syntax error at or near "selec"');
+    expect(firstErrorLine(text)).toBe('syntax error at or near "[value]"');
+  });
+
+  it("blanks the value of an invalid uuid input (22P02) and keeps the rest of the line", () => {
+    const text = 'ERROR: invalid input syntax for type uuid: "7f9c-not-a-uuid-jane" (SQLSTATE 22P02)\nDETAIL: none';
+    const line = firstErrorLine(text);
+    expect(line).toBe('invalid input syntax for type uuid: "[value]"');
+    expect(line).not.toContain("jane");
+  });
+
+  it("blanks the value of an invalid enum input", () => {
+    const line = firstErrorLine('ERROR: invalid input value for enum todaily.game_status: "hidden-jane" (SQLSTATE 22P02)');
+    expect(line).toBe('invalid input value for enum todaily.game_status: "[value]"');
+  });
+
+  it("blanks the value in datetime errors (22007 and 22008)", () => {
+    expect(
+      firstErrorLine('ERROR: invalid input syntax for type timestamp with time zone: "2026-99-99x" (SQLSTATE 22007)'),
+    ).toBe('invalid input syntax for type timestamp with time zone: "[value]"');
+    expect(firstErrorLine('ERROR: date/time field value out of range: "2026-13-45" (SQLSTATE 22008)')).toBe(
+      'date/time field value out of range: "[value]"',
+    );
+  });
+
+  it("keeps column and relation names on a not-null violation (23502)", () => {
+    const line = firstErrorLine(
+      'ERROR: null value in column "username" of relation "profiles" violates not-null constraint (SQLSTATE 23502)\nDETAIL: Failing row contains (null, jane).',
+    );
+    expect(line).toBe('null value in column "username" of relation "profiles" violates not-null constraint');
+  });
+
+  it("converts literal backslash-n escapes to newlines before cutting", () => {
+    const text = 'ERROR: bad value "jane-value"\\nDETAIL: Failing row contains (jane@example.com)';
+    expect(firstErrorLine(text)).toBe('bad value "[value]"');
+  });
+
+  it("cuts DETAIL, CONTEXT, HINT and LINE in any letter case", () => {
+    expect(firstErrorLine("ERROR: boom detail: Jane Doe")).toBe("boom");
+    expect(firstErrorLine("ERROR: boom\nContext: row 3")).toBe("boom");
+    expect(firstErrorLine("ERROR: boom hint: check row")).toBe("boom");
+    expect(firstErrorLine("ERROR: syntax error Line 1: select jane")).toBe("syntax error");
+  });
+
+  it("unwraps the error and formattedError fields of a Management API body", () => {
+    const byError = apiErrorMessage(400, JSON.stringify({ error: 'ERROR: invalid input syntax for type uuid: "zz-jane"' }));
+    expect(byError).toBe('Management API request failed with HTTP 400: invalid input syntax for type uuid: "[value]"');
+    const byFormatted = apiErrorMessage(
+      400,
+      JSON.stringify({ formattedError: { message: 'ERROR: invalid input value for enum x: "v-jane" (SQLSTATE 22P02)' } }),
+    );
+    expect(byFormatted).toBe(
+      'Management API request failed with HTTP 400, SQLSTATE 22P02: invalid input value for enum x: "[value]"',
+    );
+    expect(byFormatted).not.toContain("jane");
   });
 
   it("redacts before it cuts, so a phone in the first line never shows", () => {
