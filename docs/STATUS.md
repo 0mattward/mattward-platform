@@ -2,7 +2,7 @@
 
 Orchestrator: Opus 5.5. Started 2026-11-27. Resume from this file after a restart.
 
-Current step: T1.8 rehearsal (local import of real merged data); TV fix round; T1.4b2 tests
+Current step: T1.8 gate green; final doc-fix commits on both app branches, then cutover C1–C12
 
 | ID | Status | Branch | Worktree | Merge commit | Notes |
 |---|---|---|---|---|---|
@@ -19,7 +19,7 @@ Current step: T1.8 rehearsal (local import of real merged data); TV fix round; T
 | T1.6c | done (38b26a4; minors in TV fix round) | p1/integration | TradeViewer-wt/code-signin | | TV retire AUTH_DISABLED |
 | T1.7 | done | p1/cutover-scripts | - | da5d8ef | cutover scripts |
 | T1.8 | in_progress | - | - | - | real exports OK; merge 21 users, 1 overlap; local import of real data PASS (48 checks, owner once, body 86 KB); cross-app QA PASS (6 flows); TV full review no blocker/major; todaily full review running |
-| C1-C12 | todo | - | - | - | Phase 1 cutover. C11 done early: mattward.app live (Vercel project mattward-app), www 308 to apex |
+| C1-C12 | C1 prep: rollback env captured (.secrets/dumps/todaily.env.*, OLD_TODAILY_* in secrets) | - | - | - | Phase 1 cutover. C11 done early: mattward.app live (Vercel project mattward-app), www 308 to apex |
 | T2.1 | todo | p2/schema | | | dynastyff schema |
 | T2.2a-f | todo | p2/integration | | | data layer port |
 | T2.3a-c | todo | p2/integration | | | jobs |
