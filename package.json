@@ -1,0 +1,17 @@
+{
+  "name": "mattward-platform",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Shared Supabase migrations and the @mattward/auth package for mattward.app apps",
+  "engines": {
+    "node": ">=22"
+  },
+  "workspaces": [
+    "packages/*"
+  ],
+  "scripts": {
+    "build": "npm run build -w packages/auth",
+    "test": "npm run test -w packages/auth",
+    "typecheck": "npm run typecheck -w packages/auth"
+  }
+}
