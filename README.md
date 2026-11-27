@@ -1,0 +1,36 @@
+# mattward-platform
+
+Shared infrastructure for the mattward.app apps:
+
+- **Supabase migrations** for the single hosted project. Every schema (`todaily`, `dynastyff`, `core`) is migrated from this repo, so there is one migration history.
+- **`@mattward/auth`**: the shared auth package (cookies, Supabase clients, middleware, email code flow, safe redirects). Apps consume it from a git tag.
+
+## Layout
+
+```
+packages/auth/        @mattward/auth (TypeScript source, tests, README)
+supabase/             config and migrations for the local and hosted stack
+scripts/              release-auth.sh (cuts auth-v<version> tags)
+.github/workflows/    CI: auth build/test/typecheck and database reset
+docs/                 SPEC.md and PLAYBOOK.md (planning)
+```
+
+Tooling: npm workspaces (`packages/*`), Node 22, TypeScript, Vitest.
+
+## Commands
+
+```sh
+npm ci                     # install all workspaces
+npm run build              # build @mattward/auth into packages/auth/dist
+npm test                   # unit tests for @mattward/auth
+npm run typecheck          # typecheck @mattward/auth
+scripts/release-auth.sh 0.1.0   # build, split and tag auth-v0.1.0 locally (no push)
+npx -y supabase@3.4.0 start     # local Supabase stack (see note below)
+npx -y supabase@3.4.0 db reset  # apply migrations to the local stack
+```
+
+Local Supabase: the CLI config is `supabase/config.jsonc` (the 3.4.0 CLI generates JSONC rather than TOML). The project id is `mattward-platform`. Do not run two local stacks at once: each app's CLI config should use its own port range.
+
+## Releasing the auth package
+
+See `packages/auth/README.md#release`. In short: `scripts/release-auth.sh <version>` creates the tag locally, then `git push origin auth-v<version>` publishes it. Apps pin the tag with `github:0mattward/mattward-platform#auth-v<version>`.

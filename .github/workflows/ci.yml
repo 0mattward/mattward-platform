@@ -1,0 +1,52 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+jobs:
+  auth:
+    name: @mattward/auth
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Set up Node
+        uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build
+        run: npm run build -w packages/auth
+
+      - name: Unit tests
+        run: npm test -w packages/auth
+
+      - name: Typecheck
+        run: npm run typecheck -w packages/auth
+
+  db:
+    name: Database
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      # Supabase's ports are inside Linux's ephemeral range, so an outgoing
+      # connection can take one before the containers bind it.
+      - name: Reserve Supabase ports
+        run: sudo sysctl -w net.ipv4.ip_local_reserved_ports=54320-54329
+
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Start local Supabase
+        run: npx -y supabase@3.4.0 start > /dev/null
+
+      - name: Reset database from migrations
+        run: npx -y supabase@3.4.0 db reset
