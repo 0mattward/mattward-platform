@@ -19,8 +19,7 @@ if (!appPath) {
   process.exit(2);
 }
 const outDir = join(appPath, "src", "lib", "mattward-auth");
-const header = `/* eslint-disable */
-// Generated from mattward-platform packages/auth v${version}. Do not edit here: change it in\n// mattward-platform and run \`node scripts/sync-auth.mjs <this repo>\`.\n`;
+const header = `// Generated from mattward-platform packages/auth v${version}. Do not edit here: change it in\n// mattward-platform and run \`node scripts/sync-auth.mjs <this repo>\`.\n`;
 
 const files = readdirSync(srcDir).filter((f) => f.endsWith(".ts") && !f.endsWith(".test.ts"));
 const wanted = new Map();

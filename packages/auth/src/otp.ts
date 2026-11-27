@@ -6,7 +6,7 @@ export const OTP_LENGTH = 6;
 export const OTP_EXPIRY_SECONDS = 600;
 
 /** Any Supabase client, whatever its Database generic. */
-export type AnySupabaseClient = SupabaseClient<any, any, any>;
+export type AnySupabaseClient = { auth: SupabaseClient["auth"] };
 
 /**
  * Emails a sign-in code. Pass createUser false on sign-in forms so unknown emails are
