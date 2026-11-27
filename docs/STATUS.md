@@ -12,13 +12,13 @@ Current step: T1.8 rehearsal (local import of real merged data); TV fix round; T
 | T1.2 | done | p1/homepage | - | 6635e9b (mattward-app main) | homepage |
 | T1.3 | done | p1/migrations | - | 3e4b5a7 | migrations |
 | T1.4a | done | p1/maintenance | - | f474cc3 (todaily main; PR #15 CI green) | todaily maintenance mode (early merge) |
-| T1.4b | b1 done (7605e1f, test:db 650/650; e2e via draft PR #16 CI), b2 coding | p1/integration | DailyGameTracker-wt/integration | | todaily shared auth |
+| T1.4b | b1+b2 done (874b5d9; check, test:db 650, e2e 300 pass); reviewed in T1.8 | p1/integration | DailyGameTracker-wt/integration | | todaily shared auth |
 | T1.5 | done | p1/auth-config | - | 8e1b617 | configure-auth.sh |
 | T1.6a | done | p1/maint-remap | - | 9384d3a (TV main, deploys to Fly) | TV maintenance + remap (early merge) |
-| T1.6b | fix-1 (review minors+privacy); QA after | p1/integration | TradeViewer-wt/code-signin | | TV code-only sign-in |
+| T1.6b | fix-1 done (2aa1a6a, TV draft PR #28); Playwright QA in T1.8 | p1/integration | TradeViewer-wt/code-signin | | TV code-only sign-in |
 | T1.6c | done (38b26a4; minors in TV fix round) | p1/integration | TradeViewer-wt/code-signin | | TV retire AUTH_DISABLED |
 | T1.7 | done | p1/cutover-scripts | - | da5d8ef | cutover scripts |
-| T1.8 | in_progress | - | - | - | real exports OK (todaily 7 users + data, TV 15); merge 21 users, 1 overlap; local import running |
+| T1.8 | in_progress | - | - | - | real exports OK; merge 21 users, 1 overlap; local import of real data PASS (48 checks, owner once, body 86 KB); cross-app QA + full-diff reviews running |
 | C1-C12 | todo | - | - | - | Phase 1 cutover. C11 done early: mattward.app live (Vercel project mattward-app), www 308 to apex |
 | T2.1 | todo | p2/schema | | | dynastyff schema |
 | T2.2a-f | todo | p2/integration | | | data layer port |
