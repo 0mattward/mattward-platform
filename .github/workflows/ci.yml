@@ -5,9 +5,12 @@ on:
   push:
     branches: [main]
 
+permissions:
+  contents: read
+
 jobs:
   auth:
-    name: @mattward/auth
+    name: "@mattward/auth"
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -25,6 +28,9 @@ jobs:
 
       - name: Build
         run: npm run build -w packages/auth
+
+      - name: Smoke test dist
+        run: npm run smoke -w packages/auth
 
       - name: Unit tests
         run: npm test -w packages/auth
