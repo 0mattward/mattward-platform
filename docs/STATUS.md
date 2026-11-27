@@ -2,7 +2,7 @@
 
 Orchestrator: Opus 5.5. Started 2026-11-27. Resume from this file after a restart.
 
-Current step: Phase 1: T1.4b1, T1.6b2, T1.7 fix-1 coding. Done: T0.x, T1.1, T1.2, T1.3, T1.4a, T1.5, T1.6a, C11
+Current step: T1.8 rehearsal (local import of real merged data); TV fix round; T1.4b2 tests
 
 | ID | Status | Branch | Worktree | Merge commit | Notes |
 |---|---|---|---|---|---|
@@ -18,7 +18,7 @@ Current step: Phase 1: T1.4b1, T1.6b2, T1.7 fix-1 coding. Done: T0.x, T1.1, T1.2
 | T1.6b | fix-1 (review minors+privacy); QA after | p1/integration | TradeViewer-wt/code-signin | | TV code-only sign-in |
 | T1.6c | done (38b26a4; minors in TV fix round) | p1/integration | TradeViewer-wt/code-signin | | TV retire AUTH_DISABLED |
 | T1.7 | done | p1/cutover-scripts | - | da5d8ef | cutover scripts |
-| T1.8 | todo | - | - | - | rehearsal |
+| T1.8 | in_progress | - | - | - | real exports OK (todaily 7 users + data, TV 15); merge 21 users, 1 overlap; local import running |
 | C1-C12 | todo | - | - | - | Phase 1 cutover. C11 done early: mattward.app live (Vercel project mattward-app), www 308 to apex |
 | T2.1 | todo | p2/schema | | | dynastyff schema |
 | T2.2a-f | todo | p2/integration | | | data layer port |

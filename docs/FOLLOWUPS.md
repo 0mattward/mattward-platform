@@ -6,3 +6,4 @@
 - T1.6b: a code accepted for account deletion is spent even when deletion is then refused because a sync is running (UX).
 - T1.6b: in Phase 1, deleting an account from todaily leaves TradeViewer's SQLite rows for that user until Phase 2 moves them to Postgres with ON DELETE CASCADE.
 - @mattward/auth: getClaims accepts a token revoked elsewhere until it expires (~1 h); requireUser() still uses getUser() for authoritative checks.
+- TradeViewer specs (owner sign-off needed, AGENTS.md rule): additive "Amended (T1.6c / D18)" notes were added to FEAT-019, FEAT-027 and specs/04-architecture-and-deployment.md, and FEAT-028 (new) describes the whole change. Copy them to the Obsidian vault. FEAT-026 still says the link email templates are kept in the repo (they were deleted).
