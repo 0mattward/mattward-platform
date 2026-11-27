@@ -22,7 +22,7 @@ Conventions used below:
 |---|---|---|---|
 | `scripts/cutover/export.ts --source todaily\|dynastyff --out <dir> [--local]` | Auth users and identities (both), `public` tables (todaily). Pages of 1000 rows; numeric columns exported as text | Management API (read-only) | `<dir>/auth_users.json`, `auth_identities.json`, `tables/*.json`, `manifest.json` (written last) |
 | `scripts/cutover/merge-users.ts --todaily <dir> --dynastyff <dir> --out <dir>` | Merges users by normalised email, requires `OWNER_EMAIL` as the single overlap; no shared id across sources | none | `users.json`, `identities.json`, `id_map.json`, `summary.json`; on failure `merge-error.json` |
-| `scripts/cutover/import.ts (--target <ref> \| --local [--force-local]) --merge <dir> --todaily <dir>` | Checks everything, then loads auth and todaily in ONE transaction; verifies counts and FKs | Management API or local stack | nothing if a check fails; otherwise the load and nothing else (exit 1 on any mismatch) |
+| `scripts/cutover/import.ts (--target <ref> \| --local [--force-local]) --merge <dir> --todaily <dir> [--dry-run]` | Checks everything, then loads auth and todaily in ONE transaction; verifies counts and FKs. `--dry-run` runs every check and prints the request body size, then stops | Management API or local stack (read-only with `--dry-run`) | nothing if a check fails or with `--dry-run`; otherwise the load and nothing else (exit 1 on any mismatch) |
 | `scripts/cutover/make-synthetic.ts [--owner <addr>]` | Synthetic dumps for the rehearsal (no real data) | none | `.secrets/dumps/synthetic-{todaily,dynastyff}/` |
 
 Printed output is counts, names and the first line of a database error (with its SQLSTATE). It never prints row data.
@@ -87,6 +87,9 @@ Repeat the status check until it reports `INACTIVE`. The export from C3 is alrea
 
 ## C5 Create `mattward-app` [orchestrator only]
 
+Dumps and the secrets file must sit under a `.secrets` folder. The scripts refuse any other `--out`, `--todaily` or
+`--merge` path (the only override is `--local --allow-any-dump-dir`, for tests).
+
 Generate the database password once and append it to the secrets file (the value is never printed):
 ```bash
 node -e 'const c=require("crypto"),fs=require("fs");const f="C:/Users/mattward/Code/mattward-platform/.secrets/cutover.env";if(!/^NEW_DB_PASSWORD=/m.test(fs.readFileSync(f,"utf8")))fs.appendFileSync(f,"\nNEW_DB_PASSWORD=\""+c.randomBytes(24).toString("hex")+"\"\n")'
@@ -95,10 +98,14 @@ Create the project (cost must be $0):
 ```bash
 set -a; . /c/Users/mattward/Code/mattward-platform/.secrets/cutover.env; set +a; cd /c/Users/mattward/Code/mattward-platform && npx -y supabase@3.4.0 projects create mattward-app --org-id lvekilkeefggypzupjbj --region us-east-2 --db-password "$NEW_DB_PASSWORD"
 ```
-Poll until `ACTIVE_HEALTHY` (`GET /v1/projects/{ref}`, status only). Append `NEW_PROJECT_REF`, `NEW_SUPABASE_URL`,
-`NEW_PUBLISHABLE_KEY`, `NEW_SECRET_KEY` to `.secrets/cutover.env` from `GET /v1/projects/{ref}/api-keys?reveal=true`
-with a small node script that writes the file and prints nothing. Record the ref (not keys) in `docs/STATUS.md` and
-SPEC §2.
+Poll until `ACTIVE_HEALTHY` (`GET /v1/projects/{ref}`, status only). Record the ref in `docs/STATUS.md` and SPEC §2 (the
+ref itself, not keys). Add the `NEW_PROJECT_REF` line first, with the ref that `projects create` printed (a ref is not a
+secret): `echo 'NEW_PROJECT_REF=<ref>' >> /c/Users/mattward/Code/mattward-platform/.secrets/cutover.env`. Then write
+`NEW_SUPABASE_URL`, `NEW_PUBLISHABLE_KEY` and `NEW_SECRET_KEY` into the secrets file from `GET /v1/projects/{ref}/api-keys?reveal=true`.
+The node one-liner replaces any earlier lines with those names, and prints only the names it wrote:
+```bash
+set -a; . /c/Users/mattward/Code/mattward-platform/.secrets/cutover.env; set +a; node -e 'const fs=require("fs");const f="C:/Users/mattward/Code/mattward-platform/.secrets/cutover.env";const ref=process.env.NEW_PROJECT_REF;const names=["NEW_SUPABASE_URL","NEW_PUBLISHABLE_KEY","NEW_SECRET_KEY"];fetch("https://api.supabase.com/v1/projects/"+ref+"/api-keys?reveal=true",{headers:{Authorization:"Bearer "+process.env.SUPABASE_ACCESS_TOKEN}}).then(r=>{if(!r.ok)throw new Error("HTTP "+r.status);return r.json()}).then(keys=>{const pub=keys.find(k=>k.type==="publishable")||keys.find(k=>k.name==="anon");const sec=keys.find(k=>k.type==="secret")||keys.find(k=>k.name==="service_role");if(!pub||!sec)throw new Error("publishable or secret key not in the response");const kept=fs.readFileSync(f,"utf8").split(/\r?\n/).filter(l=>l.trim()!==""&&!names.some(n=>l.startsWith(n+"=")));kept.push("NEW_SUPABASE_URL=\"https://"+ref+".supabase.co\"","NEW_PUBLISHABLE_KEY=\""+pub.api_key+"\"","NEW_SECRET_KEY=\""+sec.api_key+"\"");fs.writeFileSync(f,kept.join("\n")+"\n");console.log("written: NEW_SUPABASE_URL, NEW_PUBLISHABLE_KEY, NEW_SECRET_KEY")}).catch(e=>{console.error("error: "+e.message);process.exit(1)})'
+```
 
 ## C6 Schema and config [orchestrator only]
 
@@ -110,6 +117,21 @@ set -a; . /c/Users/mattward/Code/mattward-platform/.secrets/cutover.env; set +a;
 ```
 `configure-auth.sh` takes `CUTOVER_ENV` explicitly, so its default never depends on where it is run. Enable extensions
 only in Phase 2.
+
+### C6b Body-size probe [orchestrator only]
+
+Read-only. It checks that the Management API accepts a request body as large as the import's. Run it after C6, with
+the dumps from C3 (the merge is the same one C7 runs; it only reads the dumps):
+```bash
+set -a; . /c/Users/mattward/Code/mattward-platform/.secrets/cutover.env; set +a; cd /c/Users/mattward/Code/mattward-platform && npx tsx scripts/cutover/merge-users.ts --todaily .secrets/dumps/todaily --dynastyff .secrets/dumps/dynastyff --out .secrets/dumps/merge
+set -a; . /c/Users/mattward/Code/mattward-platform/.secrets/cutover.env; set +a; cd /c/Users/mattward/Code/mattward-platform && npx tsx scripts/cutover/import.ts --target "$NEW_PROJECT_REF" --merge .secrets/dumps/merge --todaily .secrets/dumps/todaily --dry-run
+```
+The dry run prints `dry run: request body N bytes`. Use that N in the probe (replace `<N>`); the probe sends a filler of N
+bytes, so its request is a little larger than the real load. It expects `HTTP 200` and prints nothing else:
+```bash
+set -a; . /c/Users/mattward/Code/mattward-platform/.secrets/cutover.env; set +a; cd /c/Users/mattward/Code/mattward-platform && N=<N> node -e 'const n=Number(process.env.N);fetch("https://api.supabase.com/v1/projects/"+process.env.NEW_PROJECT_REF+"/database/query",{method:"POST",headers:{Authorization:"Bearer "+process.env.SUPABASE_ACCESS_TOKEN,"Content-Type":"application/json"},body:JSON.stringify({query:"select length($p$"+"x".repeat(n)+"$p$) as n"})}).then(r=>console.log("HTTP "+r.status)).catch(()=>{console.log("request failed");process.exit(1)})'
+```
+Anything other than `HTTP 200` stops the cutover before C7. The dry run exits before writing, so the target stays empty.
 
 ## C7 Import [orchestrator only]
 
@@ -123,12 +145,20 @@ set -a; . /c/Users/mattward/Code/mattward-platform/.secrets/cutover.env; set +a;
 - `import` first checks everything and writes nothing if a check fails: table sets, the schema (a column the target
   lacks, or a NOT NULL column without a default that the source lacks), serial or identity columns in todaily, and an
   empty target. The failure message names columns only.
-- `import` loads auth and todaily in ONE transaction. Above `MAX_SINGLE_TX_BYTES` (default 8 MB) it refuses before
-  writing anything. The real data is small, so a refusal means something unexpected is in the dump: stop.
-- `import` must print `PASS`. Counts must match the manifests exactly. A failed load rolls back, so the target stays
-  empty and the same import can be rerun. On `MISMATCH` after the load (the data is committed), run R1.
-- A database error prints its SQLSTATE and first line only. The full response is in
-  `/c/Users/mattward/Code/mattward-platform/.secrets/dumps/todaily/last-error.txt`. Do not paste it into chat.
+- `import` loads auth and todaily in ONE request, one transaction. Above `MAX_SINGLE_TX_BYTES` (default 8 MB, counted
+  on the request body the API receives) it refuses before writing anything. The real data is small, so a refusal
+  means something unexpected is in the dump: stop.
+- `import` must print `PASS`. Counts must match the manifests exactly. On `MISMATCH` after a successful load (the data
+  is committed), run R1.
+- Atomicity: after an error, the simple-query protocol skips the rest of the script, so `COMMIT` never runs and the
+  load rolls back. A timeout or a dropped connection is ambiguous: the commit may or may not have happened.
+- **On any import error** (not a `MISMATCH`), first run this read-only count (names and counts only):
+  ```bash
+  set -a; . /c/Users/mattward/Code/mattward-platform/.secrets/cutover.env; set +a; curl -s -X POST -H "Authorization: Bearer $SUPABASE_ACCESS_TOKEN" -H "Content-Type: application/json" https://api.supabase.com/v1/projects/$NEW_PROJECT_REF/database/query --data-binary "{\"query\":\"select table_schema||'.'||table_name as t, (xpath('/row/c/text()', query_to_xml(format('select count(*) as c from %I.%I', table_schema, table_name), false, true, '')))[1]::text as n from information_schema.tables where (table_schema = 'todaily' or (table_schema = 'auth' and table_name in ('users', 'identities'))) and table_type = 'BASE TABLE' order by 1\"}"
+  ```
+  Every count `0`: nothing was committed, so the same import can be rerun. Any count above `0`: stop and run R1.
+- A database error prints its SQLSTATE and first line only, with quoted values blanked to `"[value]"`. The full response
+  is in `/c/Users/mattward/Code/mattward-platform/.secrets/dumps/todaily/last-error.txt`. Do not paste it into chat.
 - Sign-in proof is the C10 smoke user (admin `generateLink`), run after C9 as part of C10.
 
 ## C8 todaily cutover [orchestrator only]
@@ -223,13 +253,21 @@ Stop, write what failed in `BLOCKED.md`, then:
    ```bash
    set -a; . /c/Users/mattward/Code/mattward-platform/.secrets/cutover.env; set +a; curl -s -o /dev/null -w "%{http_code}\n" -X POST -H "Authorization: Bearer $SUPABASE_ACCESS_TOKEN" https://api.supabase.com/v1/projects/ulpinnywqncihutsuvtq/restore
    ```
-3. Vercel: put the old values back from `/c/Users/mattward/Code/mattward-platform/.secrets/dumps/todaily.env.production`
-   (`OLD_TODAILY_*` in the secrets file), `vercel env rm` the new values, and `vercel env rm MAINTENANCE_MODE production -y`
-   only after the old values are in place. Redeploy with `vercel redeploy <prod-url> --prod`.
+3. Vercel: put the old values back from `/c/Users/mattward/Code/mattward-platform/.secrets/dumps/todaily.env.production`.
+   Per variable, the old value is read inside the same shell and never printed: remove the new value, then add the old
+   one back (a variable with no old value is only removed). Then remove maintenance, but only after the old values are
+   in place:
+   ```bash
+   set -a; . /c/Users/mattward/Code/mattward-platform/.secrets/cutover.env; set +a; cd /c/Users/mattward/Code/DailyGameTracker && for v in NEXT_PUBLIC_SUPABASE_URL NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY SUPABASE_SECRET_KEY COOKIE_DOMAIN; do VALUE=$(grep -m1 "^$v=" /c/Users/mattward/Code/mattward-platform/.secrets/dumps/todaily.env.production | cut -d= -f2- | sed 's/^"//;s/"$//'); vercel env rm "$v" production --yes; if [ -n "$VALUE" ]; then printf '%s' "$VALUE" | vercel env add "$v" production; fi; done
+   ```
+   Then `vercel env rm MAINTENANCE_MODE production --yes` and redeploy with `vercel redeploy <prod-url> --prod`.
 4. If the merges were pushed: `git revert -m 1 <merge-commit>` on `main` in DailyGameTracker and TradeViewer, then push.
-5. Fly: restore the old values (`SUPABASE_URL=https://ulpinnywqncihutsuvtq.supabase.co`, `SUPABASE_ANON_KEY` from
-   `OLD_TV_SUPABASE_ANON_KEY`, in one line with the secrets prefix), `fly secrets unset COOKIE_DOMAIN USER_ID_REMAP -a dynastyff-trade-viewer`,
-   and `fly secrets unset MAINTENANCE_MODE -a dynastyff-trade-viewer` once the restored app serves `/login` with 200.
+5. Fly: restore the old values from the secrets file (the values never appear in the command text or the output):
+   ```bash
+   set -a; . /c/Users/mattward/Code/mattward-platform/.secrets/cutover.env; set +a; cd /c/Users/mattward/Code/mattward-platform && fly secrets set SUPABASE_URL="https://ulpinnywqncihutsuvtq.supabase.co" SUPABASE_ANON_KEY="$OLD_TV_SUPABASE_ANON_KEY" -a dynastyff-trade-viewer
+   ```
+   Then `fly secrets unset COOKIE_DOMAIN USER_ID_REMAP -a dynastyff-trade-viewer`, and `fly secrets unset MAINTENANCE_MODE -a dynastyff-trade-viewer`
+   once the restored app serves `/login` with 200.
 6. Confirm both sites serve normally. Keep the new project (paused) for the post-mortem.
 
 ---
@@ -253,19 +291,27 @@ export CUTOVER_ENV=<worktree>/.secrets/rehearsal.env
 export OWNER_EMAIL=owner@example.test
 npx tsx scripts/cutover/make-synthetic.ts --owner owner@example.test --out-dir .secrets/dumps
 npx tsx scripts/cutover/merge-users.ts --todaily .secrets/dumps/synthetic-todaily --dynastyff .secrets/dumps/synthetic-dynastyff --out .secrets/dumps/merge
+npx tsx scripts/cutover/import.ts --local --dry-run --merge .secrets/dumps/merge --todaily .secrets/dumps/synthetic-todaily
 npx tsx scripts/cutover/import.ts --local --force-local --merge .secrets/dumps/merge --todaily .secrets/dumps/synthetic-todaily
 npx -y supabase@3.4.0 db reset      # restore the seed data
 ```
 `--force-local` truncates the local todaily and auth tables first, in the same transaction as the load. It is rejected
-with `--target`.
+with `--target`. The `--dry-run` line prints the request body size N. The Management API probe of C6b needs the hosted
+API, so the rehearsal runs the same probe through the local connection (read-only; nothing is sent to a hosted project):
+```bash
+N=<N> npx tsx -e 'import("./scripts/cutover/lib/local.ts").then(async (m)=>{const n=Number(process.env.N);const rows=await m.localQuery("select length($p$"+"x".repeat(n)+"$p$) as n");console.log("local probe: length "+rows[0].n);await m.closeLocal()}).catch(()=>{console.log("local probe failed");process.exit(1)})'
+```
+The rehearsal's `.secrets/dumps` is under a `.secrets` folder, so it needs no override. The `--allow-any-dump-dir`
+flag exists for tests only and is refused without `--local`.
 
 ## Known limits and assumptions
 
 - The load is ONE transaction with replica mode (`set local session_replication_role = replica`), verified on the
   hosted Management API (auth-copy.md, 2026-11-27). Foreign keys are not checked during the load, so `import` checks
   them afterwards.
-- A load failure rolls back everything: the target stays empty and the import can be rerun. A `MAX_SINGLE_TX_BYTES`
-  refusal (default 8 MB) also writes nothing. A verification mismatch after a successful commit leaves data in place:
+- A load error rolls back the single transaction, but a timeout or dropped connection is ambiguous. C7 says how to
+  decide: count the target first, then rerun only when every count is 0. A `MAX_SINGLE_TX_BYTES` refusal (default 8 MB,
+  on the request body) also writes nothing. A verification mismatch after a successful commit leaves data in place:
   that is R1, not a retry.
 - The source tables in the old todaily project are the `public` schema; the new schema is `todaily`. Table names must
   match exactly, and `import` refuses a dump whose tables differ from the target.
