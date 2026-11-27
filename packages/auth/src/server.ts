@@ -36,8 +36,10 @@ export function createAppServerClient({ url, key, cookieStore, cookieDomain, sec
       },
       setAll(cookiesToSet) {
         try {
+          // Options go through unchanged: @supabase/ssr already merges cookieOptions and emits
+          // host-only removal entries without a domain on purpose.
           for (const { name, value, options } of cookiesToSet) {
-            cookieStore.set(name, value, { ...options, ...cookieOptions });
+            cookieStore.set(name, value, options);
           }
         } catch {
           // Called from a Server Component, where cookies are read-only.

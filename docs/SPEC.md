@@ -85,7 +85,7 @@ docs/SPEC.md                   this file; docs/RUNBOOK.md (cutover)
 
 ### `@mattward/auth` package
 
-Consumed by both apps as a git dependency pinned to a tag (`"@mattward/auth": "github:<owner>/mattward-platform#auth-v0.1.0"` with a workspace `packages/auth`, or published to GitHub Packages; pick in T1.1). Must work on Next 15 and 16. Contents:
+Consumed by both apps from the GitHub tag tarball (`"@mattward/auth": "https://github.com/0mattward/mattward-platform/archive/refs/tags/auth-v0.1.0.tar.gz"`; chosen in T1.1 because npm 12 refuses git dependencies by default). Must work on Next 15 and 16. Contents:
 
 - `cookieOptions(env)`: `{ domain: COOKIE_DOMAIN || undefined, path: "/", sameSite: "lax", secure: isHttps }`. `COOKIE_DOMAIN=.mattward.app` in prod; unset locally (host-only cookies on localhost).
 - `createServerClient` / `createBrowserClient` / middleware `updateSession` wrappers around `@supabase/ssr` that always pass `cookieOptions`. Accept an optional `db.schema`.

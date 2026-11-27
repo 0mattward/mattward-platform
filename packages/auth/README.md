@@ -4,31 +4,34 @@ Shared Supabase auth helpers for the mattward.app apps (todaily, dynastyff, the 
 
 It has no UI. Login pages and forms stay in each app.
 
-Supports Next.js 15 and 16 (`next` is a peer dependency, `>=15`).
+- **ESM only.** The package is `"type": "module"`. Use `import`, or `await import()` from CommonJS.
+- Supports Next.js 15 and 16 (`next` is a peer dependency, `>=15`).
 
 ## Install
 
-The package is not on npm. Apps depend on a git tag of this repo. The tag's root is the package, and the compiled `dist/` is committed in the release commit, so installs need no build step.
+The package is not on npm. Apps install it from the GitHub tag tarball of this repo. The tag's root is the package, and the compiled `dist/` is committed in the release commit, so installs need no build step.
 
 ```json
 {
   "dependencies": {
-    "@mattward/auth": "github:0mattward/mattward-platform#auth-v0.1.0",
+    "@mattward/auth": "https://github.com/0mattward/mattward-platform/archive/refs/tags/auth-v0.1.0.tar.gz",
     "@supabase/ssr": "^0.12",
     "@supabase/supabase-js": "^2.119"
   }
 }
 ```
 
-Peer dependencies to install alongside it: `@supabase/ssr@^0.12`, `@supabase/supabase-js@^2.119`, `next>=15`.
+Replace `0.1.0` with the version you pin. Do not use a git dependency (`github:...#auth-v0.1.0`): npm 12 refuses git dependencies by default. Do not depend on `main`.
 
-Pin the tag. Do not depend on `main`.
+The repo `0mattward/mattward-platform` must stay public. GitHub serves tag archives anonymously only for public repos, and installs fail on Vercel without that.
+
+Peer dependencies to install alongside it: `@supabase/ssr@^0.12`, `@supabase/supabase-js@^2.119`, `next>=15`.
 
 ## Entry points
 
 | Import | Contents | Use in |
 |---|---|---|
-| `@mattward/auth` | `getCookieOptions`, `readAuthEnv`, `sendCode`, `verifyCode`, `signOutEverywhere`, `safeNextPath`, `OTP_LENGTH`, `OTP_EXPIRY_SECONDS` | anywhere |
+| `@mattward/auth` | `getCookieOptions`, `readAuthEnv`, `cookieDomainForHost`, `sendCode`, `verifyCode`, `signOutEverywhere`, `safeNextPath`, `OTP_LENGTH`, `OTP_EXPIRY_SECONDS` | anywhere |
 | `@mattward/auth/server` | `createAppServerClient` | Server Components, Server Actions, Route Handlers |
 | `@mattward/auth/browser` | `createAppBrowserClient` | Client Components |
 | `@mattward/auth/middleware` | `updateSession` | `middleware.ts` / `proxy.ts` |
@@ -40,16 +43,38 @@ The root entry is environment-neutral. Server helpers are never re-exported from
 ### Environment
 
 ```ts
-import { readAuthEnv } from "@mattward/auth";
+import { readAuthEnv, cookieDomainForHost } from "@mattward/auth";
 
-// Throws an Error naming the missing or invalid variable.
-const { url, key, cookieDomain } = readAuthEnv(process.env, {
-  urlVar: "NEXT_PUBLIC_SUPABASE_URL",
-  keyVar: "NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY",
-});
+// Server side. Throws an Error naming the missing or invalid variable.
+const { url, key, cookieDomain } = readAuthEnv(process.env);
+// Defaults: SUPABASE_URL, SUPABASE_ANON_KEY, COOKIE_DOMAIN.
+// Custom names: readAuthEnv(env, { urlVar, keyVar, cookieDomainVar }).
 ```
 
-Defaults are `SUPABASE_URL` and `SUPABASE_ANON_KEY`. `COOKIE_DOMAIN` is optional. When set it must start with a dot (`.mattward.app`). Leave it unset locally so cookies stay host-only on `localhost`.
+`COOKIE_DOMAIN` is optional. When set it must look like `.mattward.app`: a leading dot, then at least two labels. `.`, `.app` and `mattward.app` are rejected. Surrounding whitespace is trimmed, and an empty value means host-only. Leave it unset locally so cookies stay host-only on `localhost`.
+
+**Vercel previews:** leave `COOKIE_DOMAIN` unset on preview deployments (`*.vercel.app`). A cookie on `.mattward.app` must not be written for a host that is not under it. Apps should pass the domain per request:
+
+```ts
+const domain = cookieDomainForHost(request.nextUrl.hostname, cookieDomain); // undefined unless the host is under the cookie domain
+```
+
+**Client components:** Next.js inlines only literal `process.env.NEXT_PUBLIC_*` references at build time. `readAuthEnv(process.env)` and `process.env[name]` do not work in client code. Write the literals, then pass the values in:
+
+```ts
+"use client";
+const url = process.env.NEXT_PUBLIC_SUPABASE_URL!;
+const key = process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY!;
+```
+
+### Secure flag
+
+Derive `secure` from the app's public URL. Do not hard-code it:
+
+```ts
+const APP_URL = process.env.APP_URL!; // for example https://todaily.mattward.app or http://localhost:3000
+const secure = APP_URL.startsWith("https://");
+```
 
 ### Server client
 
@@ -58,17 +83,19 @@ This package does not import `next/headers`. The app passes its cookie store in.
 ```ts
 // src/lib/supabase/server.ts
 import "server-only";
-import { cookies } from "next/headers";
+import { cookies, headers } from "next/headers";
+import { cookieDomainForHost } from "@mattward/auth";
 import { createAppServerClient } from "@mattward/auth/server";
 
 export async function createServerSupabase() {
   const cookieStore = await cookies(); // Next 15 and 16 both return a promise here
+  const host = (await headers()).get("host") ?? "";
   return createAppServerClient({
     url,
     key,
     cookieStore,
-    cookieDomain,
-    secure: url.startsWith("https://"),
+    cookieDomain: cookieDomainForHost(host, cookieDomain),
+    secure,
     schema: "todaily", // optional
   });
 }
@@ -80,9 +107,17 @@ export async function createServerSupabase() {
 
 ```ts
 "use client";
+import { cookieDomainForHost } from "@mattward/auth";
 import { createAppBrowserClient } from "@mattward/auth/browser";
 
-const supabase = createAppBrowserClient({ url, key, cookieDomain, secure: true, schema: "todaily" });
+// Client code only sees literal NEXT_PUBLIC_* values; derive the rest from location.
+const supabase = createAppBrowserClient({
+  url: process.env.NEXT_PUBLIC_SUPABASE_URL!,
+  key: process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY!,
+  cookieDomain: cookieDomainForHost(location.hostname, process.env.NEXT_PUBLIC_COOKIE_DOMAIN),
+  secure: location.protocol === "https:",
+  schema: "todaily",
+});
 ```
 
 ### Middleware
@@ -91,17 +126,27 @@ const supabase = createAppBrowserClient({ url, key, cookieDomain, secure: true, 
 // src/middleware.ts (or proxy.ts on Next 16)
 import { NextResponse, type NextRequest } from "next/server";
 import { updateSession } from "@mattward/auth/middleware";
+import { cookieDomainForHost } from "@mattward/auth";
 
 export async function middleware(request: NextRequest) {
-  const { response, user } = await updateSession(request, { url, key, cookieDomain, secure: true });
-  if (!user && request.nextUrl.pathname.startsWith("/today")) {
-    return NextResponse.redirect(new URL("/login", request.url));
+  const { response, claims, applySession } = await updateSession(request, {
+    url,
+    key,
+    cookieDomain: cookieDomainForHost(request.nextUrl.hostname, cookieDomain),
+    secure,
+  });
+
+  if (!claims && request.nextUrl.pathname.startsWith("/today")) {
+    // Redirects must go through applySession, or the refreshed cookies and the no-cache headers are lost.
+    return applySession(NextResponse.redirect(new URL("/login", request.url)));
   }
   return response;
 }
 ```
 
-Return `response` so refreshed cookies reach the browser. Do not create a new response that drops them.
+`updateSession` uses `supabase.auth.getClaims()`. It verifies the JWT locally and still refreshes an expired session. `claims` is the verified JWT payload, or `null` when nobody is signed in.
+
+Return `response` for normal pages. For any other response (a redirect, or a JSON 401 from a route), wrap it with `applySession(target)`. It copies the refreshed auth cookies and the `Cache-Control`, `Expires` and `Pragma` headers onto `target`. Those headers stop a CDN from caching a response that sets a session cookie.
 
 ### Email code sign-in
 
@@ -123,13 +168,18 @@ import { safeNextPath } from "@mattward/auth";
 
 const dest = safeNextPath(searchParams.get("next"));                        // default allowed host: mattward.app
 const test = safeNextPath(input, { allowedHosts: ["mattward.test"] });
+const dev  = safeNextPath(input, { allowedHosts: ["mattward.test"], allowHttpForDev: true }); // local rehearsal only
 ```
 
 Returns the input when it is a same-origin path (`/x`) or an `https://` URL on an allowed host or one of its subdomains. Anything else returns `/`. Rejected: `//host`, backslashes, control characters, leading whitespace, non-https schemes, userinfo, non-443 ports, and look-alike hosts such as `mattward.app.evil.com`.
 
+`allowedHosts` entries are trimmed, lowercased and stripped of a leading dot. Empty entries and entries ending in a dot are dropped, so they never match.
+
+`allowHttpForDev` (default `false`) also accepts `http:` on any port, but only for hosts that match `allowedHosts`. Use it only for local `*.mattward.test` rehearsal, never in production; wire it as `allowHttpForDev: process.env.NODE_ENV !== "production"`.
+
 ## Cookie options
 
-`getCookieOptions({ cookieDomain, secure })` returns `{ domain, path: "/", sameSite: "lax", secure }`. `httpOnly` is not set, because the browser client reads the session cookie. Every client in this package applies these options.
+`getCookieOptions({ cookieDomain, secure })` returns `{ domain, path: "/", sameSite: "lax", secure }`. `httpOnly` is not set, because the browser client reads the session cookie. Every client and middleware in this package applies these options. The options from `@supabase/ssr` are passed to the cookie store unchanged, because the library already merges them and emits host-only removal entries without a domain on purpose.
 
 ## Development
 
@@ -138,15 +188,16 @@ From the platform repo root:
 ```sh
 npm ci
 npm run build -w packages/auth
+npm run smoke -w packages/auth      # loads dist/ entry points with plain Node
 npm test -w packages/auth
-npm run typecheck -w packages/auth
+npm run typecheck -w packages/auth  # src and tests
 ```
 
 `dist/` is git-ignored in the main branch. It is committed only in release commits.
 
 ## Release
 
-Releases are cut from the platform repo root with a clean working tree:
+Releases are cut from the platform repo root, on `main`, with a clean working tree that matches `origin/main`:
 
 ```sh
 scripts/release-auth.sh 0.1.0
@@ -155,10 +206,12 @@ git push origin auth-v0.1.0
 
 The script:
 
-1. Checks that `packages/auth/package.json` has the given version and that the tag does not exist.
-2. Builds the package.
-3. Splits `packages/auth` into a temporary branch with `git subtree split`, so the split root is the package.
-4. Commits the built `dist/` (with `git add -f`) on that split and creates the annotated tag `auth-v<version>` on it.
-5. Removes the temporary worktree and branch.
+1. Checks that the working tree is clean, that the branch is `main`, and that `HEAD` equals `origin/main` after a fetch. `RELEASE_ALLOW_ANY_BRANCH=1` skips these checks for local testing only.
+2. Checks that `packages/auth/package.json` has the given version and that the tag does not exist.
+3. Removes `packages/auth/dist`, then builds the package.
+4. Runs the smoke test on the built `dist/`.
+5. Splits `packages/auth` into a temporary branch with `git subtree split`, so the split root is the package.
+6. Commits the built `dist/` (with `git add -f`) on that split and creates the annotated tag `auth-v<version>` on it.
+7. Removes the temporary worktree and branch.
 
-It does not push. Push the tag only after review, then bump the app dependency to the new tag.
+It does not push. Push the tag only after review, then bump the app dependency to the tarball URL for the new tag.
