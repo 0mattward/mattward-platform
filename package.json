@@ -1,0 +1,50 @@
+{
+  "name": "@mattward/auth",
+  "version": "0.1.0",
+  "description": "Shared Supabase auth helpers (cookies, clients, middleware, email code flow) for mattward.app apps",
+  "license": "UNLICENSED",
+  "private": false,
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    },
+    "./server": {
+      "types": "./dist/server.d.ts",
+      "import": "./dist/server.js"
+    },
+    "./browser": {
+      "types": "./dist/browser.d.ts",
+      "import": "./dist/browser.js"
+    },
+    "./middleware": {
+      "types": "./dist/middleware.d.ts",
+      "import": "./dist/middleware.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "test": "vitest run",
+    "typecheck": "tsc -p tsconfig.json --noEmit"
+  },
+  "peerDependencies": {
+    "@supabase/ssr": "^0.12",
+    "@supabase/supabase-js": "^2.119",
+    "next": ">=15"
+  },
+  "devDependencies": {
+    "@supabase/ssr": "^0.12",
+    "@supabase/supabase-js": "^2.119",
+    "next": "^16.0.0",
+    "typescript": "^5.9.0",
+    "vitest": "^3.2.0",
+    "@types/node": "^22.0.0"
+  }
+}
