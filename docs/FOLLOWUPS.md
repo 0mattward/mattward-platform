@@ -1,0 +1,8 @@
+# Follow-ups (minor findings and nice-to-haves left out of the run)
+
+- T1.2 homepage: footer year is build-time (static); redeploy yearly or drop the year. HSTS `preload` kept intentionally.
+- T1.3: only confirmation and magic-link email templates are customised; recovery/invite/email-change/reauthentication still use Supabase defaults (with links). Apps never trigger them, but set them to code-only wording later.
+- T1.6b: per-email code-check lock lets anyone who knows an address keep that user locked out (5 wrong codes per 10 min, per app instance). Accepted for now; consider keying by (email, address bucket).
+- T1.6b: a code accepted for account deletion is spent even when deletion is then refused because a sync is running (UX).
+- T1.6b: in Phase 1, deleting an account from todaily leaves TradeViewer's SQLite rows for that user until Phase 2 moves them to Postgres with ON DELETE CASCADE.
+- @mattward/auth: getClaims accepts a token revoked elsewhere until it expires (~1 h); requireUser() still uses getUser() for authoritative checks.
