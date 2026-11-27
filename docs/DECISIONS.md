@@ -11,3 +11,4 @@
 - 2026-11-27: todaily account deletion keeps auth.admin.deleteUser (server, service role) instead of public.delete_own_account(); same effect (auth user deleted, todaily rows cascade) and keeps its live-user check. Deviation from T1.4b step 6.
 - 2026-11-27: At C8 also point todaily's Vercel Preview env (Supabase URL/keys) at the new project, without COOKIE_DOMAIN, so previews keep working after C12 pauses the old project.
 - 2026-11-27: T1.8 gate green: real-data local import PASS, cross-app QA PASS (6 flows), full-diff reviews of todaily and TradeViewer have no blocker/major findings; minor doc fixes applied in small fix commits.
+- 2026-11-27: New Supabase project mattward-app ref rjvzksuoqxidgbolhetx (us-east-2, free, $0).
