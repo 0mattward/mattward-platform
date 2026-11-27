@@ -3,7 +3,7 @@
 //   @mattward/auth/browser     createAppBrowserClient
 //   @mattward/auth/middleware  updateSession
 export { getCookieOptions, type AuthCookieOptions, type CookieOptionsInput } from "./cookies.js";
-export { readAuthEnv, type AuthEnvVars, type AuthEnvNames } from "./env.js";
+export { readAuthEnv, cookieDomainForHost, type AuthEnvVars, type AuthEnvNames } from "./env.js";
 export {
   OTP_LENGTH,
   OTP_EXPIRY_SECONDS,
