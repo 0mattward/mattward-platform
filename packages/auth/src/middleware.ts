@@ -70,8 +70,14 @@ export async function updateSession(request: NextRequest, options: UpdateSession
   // JWT locally against cached JWKS, so no Auth round trip per request (getUser() always makes
   // one). It still refreshes an expired session through setAll. Symmetric (HS256) projects fall
   // back to getUser() inside the library. Nothing may run between createServerClient and getClaims().
-  const { data } = await supabase.auth.getClaims();
-  const claims = data?.claims ?? null;
+  // A non-auth error (malformed cookie, key import failure) is treated as signed out rather than a 500.
+  let claims: AuthClaims | null = null;
+  try {
+    const { data } = await supabase.auth.getClaims();
+    claims = data?.claims ?? null;
+  } catch {
+    claims = null;
+  }
 
   const applySession = (target: NextResponse): NextResponse => {
     for (const cookie of response.cookies.getAll()) {

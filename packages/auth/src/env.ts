@@ -56,7 +56,7 @@ export function readAuthEnv(
  * deployments (*.vercel.app), where the shared domain must not be set.
  */
 export function cookieDomainForHost(host: string, cookieDomain: string | undefined): string | undefined {
-  if (!cookieDomain) return undefined;
+  if (!cookieDomain || !COOKIE_DOMAIN_PATTERN.test(cookieDomain.trim())) return undefined;
   const bare = cookieDomain.slice(1).toLowerCase();
   const name = host.trim().toLowerCase().replace(/:\d+$/, "");
   if (name === bare || name.endsWith(`.${bare}`)) return cookieDomain;

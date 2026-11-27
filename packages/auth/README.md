@@ -83,16 +83,18 @@ This package does not import `next/headers`. The app passes its cookie store in.
 ```ts
 // src/lib/supabase/server.ts
 import "server-only";
-import { cookies } from "next/headers";
+import { cookies, headers } from "next/headers";
+import { cookieDomainForHost } from "@mattward/auth";
 import { createAppServerClient } from "@mattward/auth/server";
 
 export async function createServerSupabase() {
   const cookieStore = await cookies(); // Next 15 and 16 both return a promise here
+  const host = (await headers()).get("host") ?? "";
   return createAppServerClient({
     url,
     key,
     cookieStore,
-    cookieDomain: cookieDomainForHost(host, cookieDomain), // host from headers(), see above
+    cookieDomain: cookieDomainForHost(host, cookieDomain),
     secure,
     schema: "todaily", // optional
   });
@@ -105,9 +107,17 @@ export async function createServerSupabase() {
 
 ```ts
 "use client";
+import { cookieDomainForHost } from "@mattward/auth";
 import { createAppBrowserClient } from "@mattward/auth/browser";
 
-const supabase = createAppBrowserClient({ url, key, cookieDomain, secure, schema: "todaily" });
+// Client code only sees literal NEXT_PUBLIC_* values; derive the rest from location.
+const supabase = createAppBrowserClient({
+  url: process.env.NEXT_PUBLIC_SUPABASE_URL!,
+  key: process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY!,
+  cookieDomain: cookieDomainForHost(location.hostname, process.env.NEXT_PUBLIC_COOKIE_DOMAIN),
+  secure: location.protocol === "https:",
+  schema: "todaily",
+});
 ```
 
 ### Middleware
@@ -165,7 +175,7 @@ Returns the input when it is a same-origin path (`/x`) or an `https://` URL on a
 
 `allowedHosts` entries are trimmed, lowercased and stripped of a leading dot. Empty entries and entries ending in a dot are dropped, so they never match.
 
-`allowHttpForDev` (default `false`) also accepts `http:` on any port, but only for hosts that match `allowedHosts`. Use it only for local `*.mattward.test` rehearsal, never in production.
+`allowHttpForDev` (default `false`) also accepts `http:` on any port, but only for hosts that match `allowedHosts`. Use it only for local `*.mattward.test` rehearsal, never in production; wire it as `allowHttpForDev: process.env.NODE_ENV !== "production"`.
 
 ## Cookie options
 
