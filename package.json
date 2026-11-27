@@ -12,6 +12,15 @@
   "scripts": {
     "build": "npm run build -w packages/auth",
     "test": "npm run test -w packages/auth",
-    "typecheck": "npm run typecheck -w packages/auth"
+    "typecheck": "npm run typecheck -w packages/auth",
+    "cutover:test": "vitest run scripts/cutover"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.7",
+    "dotenv": "^17.4.2",
+    "postgres": "^3.4.9",
+    "tsx": "^4.23.15",
+    "typescript": "^5.9.3",
+    "vitest": "^3.2.7"
   }
 }
