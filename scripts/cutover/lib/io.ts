@@ -40,6 +40,23 @@ export interface Manifest {
   ref: string;
   exportedAt: string;
   counts: Record<string, number>;
+  /** Per public table, the exported columns and their types (todaily only). The import compares these with the target. */
+  columnTypes?: Record<string, { name: string; type: string }[]>;
+}
+
+/** True when some segment of the resolved path is exactly `.secrets` (so dumps and secrets stay under that folder). */
+export function isSecretsPath(dir: string): boolean {
+  return path.resolve(dir).split(/[\\/]+/).includes(".secrets");
+}
+
+/**
+ * Refuses a dump directory outside a `.secrets` folder. The only override is --local with --allow-any-dump-dir (tests
+ * against the local stack, never a hosted target). The override is refused without --local.
+ */
+export function assertDumpDir(dir: string, opts: { local: boolean; allowAny: boolean }): void {
+  if (opts.allowAny && !opts.local) throw new Error("--allow-any-dump-dir is only valid with --local");
+  if (isSecretsPath(dir) || (opts.local && opts.allowAny)) return;
+  throw new Error("dump directories must be under a .secrets folder (use --allow-any-dump-dir only with --local, for tests)");
 }
 
 /** Prints a plain text table to stdout. Callers pass counts and names only. */

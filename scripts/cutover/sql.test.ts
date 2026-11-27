@@ -16,8 +16,79 @@ import {
   quoteIdent,
   schemaProblems,
   truncateStatements,
+  typeProblems,
   type TargetColumn,
 } from "./lib/sql";
+
+describe("empty source tables", () => {
+  const target: TargetColumn[] = [
+    { name: "id", generated: false, required: true },
+    { name: "action", generated: false, required: true },
+  ];
+
+  it("does not report a NOT NULL column as blocking when the table has no rows in the dump", () => {
+    const plan = planColumns(target, new Set<string>());
+    expect(plan.blocking).toEqual(["action", "id"]);
+    expect(schemaProblems("todaily.admin_audit", plan, [], true)).toEqual([]);
+  });
+
+  it("still reports blocking columns for a table that has rows", () => {
+    const plan = planColumns(target, new Set<string>());
+    expect(schemaProblems("todaily.admin_audit", plan, [], false)[0]).toContain("action");
+  });
+
+  it("still reports dropped source keys for an empty table", () => {
+    const plan = planColumns(target, new Set(["id", "action", "surprise"]));
+    expect(schemaProblems("todaily.admin_audit", plan, [], true)).toEqual([
+      "todaily.admin_audit: source columns the target lacks: surprise",
+    ]);
+  });
+});
+
+describe("column types", () => {
+  const target = new Map([
+    ["id", "uuid"],
+    ["amount", "numeric"],
+    ["status", "game_status"],
+  ]);
+
+  it("passes when every shared column has the same type", () => {
+    expect(
+      typeProblems(
+        "todaily.results",
+        [
+          { name: "id", type: "uuid" },
+          { name: "amount", type: "numeric" },
+        ],
+        target,
+      ),
+    ).toEqual([]);
+  });
+
+  it("fails naming the column and both types when they differ", () => {
+    expect(typeProblems("todaily.games", [{ name: "status", type: "text" }], target)).toEqual([
+      "todaily.games: column types differ: status (source text, target game_status)",
+    ]);
+  });
+
+  it("ignores source columns the target does not have (the dropped check reports those)", () => {
+    expect(typeProblems("todaily.games", [{ name: "gone", type: "text" }], target)).toEqual([]);
+  });
+
+  it("reports every differing column in one message", () => {
+    const problems = typeProblems(
+      "todaily.games",
+      [
+        { name: "id", type: "text" },
+        { name: "amount", type: "integer" },
+      ],
+      target,
+    );
+    expect(problems).toHaveLength(1);
+    expect(problems[0]).toContain("id (source text, target uuid)");
+    expect(problems[0]).toContain("amount (source integer, target numeric)");
+  });
+});
 
 describe("dollar quoting", () => {
   it("picks a tag that does not occur in the payload", () => {

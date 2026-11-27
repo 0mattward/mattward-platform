@@ -6,7 +6,7 @@ import { rmSync } from "node:fs";
 import path from "node:path";
 import { parseArgs } from "node:util";
 import { assertSecretsSource } from "./lib/env";
-import { type Manifest, printTable, reportError, setErrorDir, writeJson, writeTable } from "./lib/io";
+import { assertDumpDir, type Manifest, printTable, reportError, setErrorDir, writeJson, writeTable } from "./lib/io";
 import { disposeRunner, type Runner, runnerFor } from "./lib/runner";
 import * as sql from "./lib/sql";
 import { num, str, type Row } from "./lib/types";
@@ -40,12 +40,14 @@ async function main(): Promise<void> {
       source: { type: "string" },
       out: { type: "string" },
       local: { type: "boolean", default: false },
+      "allow-any-dump-dir": { type: "boolean", default: false },
     },
     strict: true,
   });
   const source = values.source;
   if (source !== "todaily" && source !== "dynastyff") throw new Error("--source must be todaily or dynastyff");
   const out = values.out ?? path.join(".secrets", "dumps", source);
+  assertDumpDir(out, { local: values.local, allowAny: values["allow-any-dump-dir"] });
   setErrorDir(out);
   if (values.local) assertSecretsSource("export --local");
   const ref = REFS[source as Source];
@@ -71,6 +73,7 @@ async function main(): Promise<void> {
     report.push(["auth.users", users.length, await liveCount(run, "auth", "users")]);
     report.push(["auth.identities", identities.length, await liveCount(run, "auth", "identities")]);
 
+    const columnTypes: Record<string, { name: string; type: string }[]> = {};
     if (source === "todaily") {
       rmSync(path.join(out, "tables"), { recursive: true, force: true });
       const pkRows = await run(sql.PUBLIC_PRIMARY_KEYS_SQL);
@@ -91,7 +94,9 @@ async function main(): Promise<void> {
         const keys = pk.get(table) ?? [];
         if (keys.length === 0) throw new Error(`table ${table} has no primary key; export refuses to page it`);
         const orderBy = keys.map((c) => sql.quoteIdent(c)).join(", ");
-        const selectList = sql.exportSelectList(columns.get(table) ?? []);
+        const cols = columns.get(table) ?? [];
+        columnTypes[table] = cols;
+        const selectList = sql.exportSelectList(cols);
         const exported: unknown[] = [];
         for (let offset = 0; ; offset += PAGE) {
           const page = await jsonArray(run, sql.pageSql("public", table, selectList, orderBy, PAGE, offset));
@@ -118,6 +123,7 @@ async function main(): Promise<void> {
       ref: values.local ? "local" : ref,
       exportedAt: new Date().toISOString(),
       counts,
+      columnTypes,
     };
     writeJson(path.join(out, "manifest.json"), manifest);
     console.log(`dump written to ${out}`);

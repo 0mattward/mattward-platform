@@ -4,7 +4,7 @@
 import { randomBytes, randomUUID } from "node:crypto";
 import path from "node:path";
 import { parseArgs } from "node:util";
-import { printTable, reportError, writeJson, writeTable } from "./lib/io";
+import { type Manifest, printTable, reportError, writeJson, writeTable } from "./lib/io";
 import type { AuthIdentity, AuthUser } from "./lib/merge";
 
 type Row = Record<string, unknown>;
@@ -184,17 +184,39 @@ function todailyTables(people: Person[]): Record<string, Row[]> {
         revoked_at: null,
       },
     ],
-    admin_audit: [
-      {
-        id: randomUUID(),
-        admin_id: owner.id,
-        action: "game_update",
-        game_id: gameA,
-        detail: {},
-        created_at: TIMESTAMP_B,
-      },
-    ],
+    // Left empty on purpose: the rehearsal then covers an empty table (its NOT NULL columns must not block the import).
+    admin_audit: [],
   };
+}
+
+// Column types as information_schema reports them (enums and arrays by udt name), from supabase/migrations
+// 20261201000100_todaily.sql. The import compares these with the target, so they must match the migration.
+const SYNTHETIC_COLUMN_TYPES: Record<string, string> = {
+  profiles:
+    "id uuid, username text, display_name text, avatar_emoji text, timezone text, is_admin boolean, created_at timestamp with time zone",
+  games:
+    "id uuid, slug text, name text, aliases _text, url text, status game_status, kind metric_kind, direction metric_direction, max_value numeric, unit text, def jsonb, epoch_date date, epoch_number integer, created_by uuid, created_at timestamp with time zone",
+  results:
+    "id uuid, user_id uuid, game_id uuid, puzzle_key text, puzzle_date date, metric_value numeric, failed boolean, display_value text, flags jsonb, raw_text text, source result_source, created_at timestamp with time zone, tiebreak numeric",
+  inbox_items:
+    "id uuid, user_id uuid, raw_text text, source result_source, status inbox_status, resolved_result_id uuid, created_at timestamp with time zone, timezone text",
+  groups:
+    "id uuid, name text, invite_code text, created_by uuid, created_at timestamp with time zone, count_pre_join_results boolean",
+  group_members:
+    "group_id uuid, user_id uuid, role group_role, joined_at timestamp with time zone, joined_on date",
+  group_game_settings: "group_id uuid, game_id uuid, excluded boolean",
+  ingest_tokens:
+    "id uuid, user_id uuid, name text, token_hash text, token_prefix text, created_at timestamp with time zone, last_used_at timestamp with time zone, revoked_at timestamp with time zone",
+  admin_audit:
+    "id uuid, admin_id uuid, action text, game_id uuid, detail jsonb, created_at timestamp with time zone",
+};
+
+function columnTypesOf(spec: string): { name: string; type: string }[] {
+  return spec.split(",").map((part) => {
+    const text = part.trim();
+    const space = text.indexOf(" ");
+    return { name: text.slice(0, space), type: text.slice(space + 1) };
+  });
 }
 
 /** Writes one dump directory in the export.ts layout. Returns the counts that went into the manifest. */
@@ -206,15 +228,15 @@ function writeDump(
   const counts: Record<string, number> = { auth_users: parts.users.length, auth_identities: parts.identities.length };
   writeJson(path.join(dir, "auth_users.json"), parts.users);
   writeJson(path.join(dir, "auth_identities.json"), parts.identities);
+  const columnTypes: Record<string, { name: string; type: string }[]> = {};
   for (const [table, rows] of Object.entries(parts.tables ?? {})) {
     writeTable(dir, table, rows);
     counts[table] = rows.length;
+    columnTypes[table] = columnTypesOf(SYNTHETIC_COLUMN_TYPES[table] ?? "");
   }
-  writeJson(path.join(dir, "manifest.json"), {
-    ...label,
-    exportedAt: new Date().toISOString(),
-    counts,
-  });
+  const manifest: Manifest = { ...label, exportedAt: new Date().toISOString(), counts };
+  if (parts.tables) manifest.columnTypes = columnTypes;
+  writeJson(path.join(dir, "manifest.json"), manifest);
   return counts;
 }
 

@@ -111,16 +111,39 @@ export function planColumns(
 
 /**
  * Failures of one table's plan, as text naming columns only. `allowedDropped` lists source keys that may be absent
- * from the target (the auth exceptions). An empty result means the table may load.
+ * from the target (the auth exceptions). `sourceEmpty` is true for a table with no rows in the dump: it is skipped at
+ * load time, so its NOT NULL columns do not matter (dropped keys still do). An empty result means the table may load.
  */
-export function schemaProblems(label: string, plan: ColumnPlan, allowedDropped: readonly string[] = []): string[] {
+export function schemaProblems(
+  label: string,
+  plan: ColumnPlan,
+  allowedDropped: readonly string[] = [],
+  sourceEmpty = false,
+): string[] {
   const problems: string[] = [];
   const unexpected = plan.dropped.filter((k) => !allowedDropped.includes(k));
   if (unexpected.length > 0) problems.push(`${label}: source columns the target lacks: ${unexpected.join(", ")}`);
-  if (plan.blocking.length > 0) {
+  if (plan.blocking.length > 0 && !sourceEmpty) {
     problems.push(`${label}: target NOT NULL columns without defaults that the source lacks: ${plan.blocking.join(", ")}`);
   }
   return problems;
+}
+
+export interface ColumnType {
+  name: string;
+  type: string;
+}
+
+/**
+ * Columns whose type differs between the dump (recorded at export) and the target. Only columns present on both sides
+ * are compared. Equal types pass (text to text, numeric to numeric, and so on); anything else fails, naming the column
+ * and both types. Empty means the types agree.
+ */
+export function typeProblems(label: string, source: readonly ColumnType[], target: ReadonlyMap<string, string>): string[] {
+  const differ = source
+    .filter((c) => target.has(c.name) && target.get(c.name) !== c.type)
+    .map((c) => `${c.name} (source ${c.type}, target ${target.get(c.name)})`);
+  return differ.length > 0 ? [`${label}: column types differ: ${differ.join("; ")}`] : [];
 }
 
 /** Union of the keys across all rows of a dump table. */
@@ -312,8 +335,11 @@ export const PUBLIC_TABLES_SQL = `
 select table_name::text as table_name from information_schema.tables
 where table_schema = 'public' and table_type = 'BASE TABLE' order by table_name`;
 
+/** A column's type as text: data_type, or the udt name for enums and arrays (data_type alone says USER-DEFINED or ARRAY). */
+const COLUMN_TYPE_SQL = "(case when data_type in ('USER-DEFINED', 'ARRAY') then udt_name else data_type end)::text";
+
 export const PUBLIC_COLUMNS_SQL = `
-select table_name::text as table_name, column_name::text as column_name, data_type::text as data_type
+select table_name::text as table_name, column_name::text as column_name, ${COLUMN_TYPE_SQL} as data_type
 from information_schema.columns
 where table_schema = 'public' order by table_name, ordinal_position`;
 
@@ -331,7 +357,7 @@ export const TARGET_COLUMNS_SQL = `
 select table_schema::text as table_schema, table_name::text as table_name,
        column_name::text as column_name, is_generated::text as is_generated,
        is_identity::text as is_identity, is_nullable::text as is_nullable,
-       (column_default is not null)::text as has_default
+       (column_default is not null)::text as has_default, ${COLUMN_TYPE_SQL} as data_type
 from information_schema.columns
 where table_schema = 'todaily' or (table_schema = 'auth' and table_name in ('users', 'identities'))
 order by table_schema, table_name, ordinal_position`;
