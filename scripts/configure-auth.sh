@@ -81,7 +81,7 @@ if [ "$DRY_RUN" -eq 1 ]; then
 fi
 
 umask 077
-PRIV="$(mktemp -d)"
+PRIV="$(mktemp -d "$(dirname "$CUTOVER_ENV")/tmp.XXXXXX")"
 trap 'rm -rf "$PRIV"' EXIT
 
 # Sends one request. The bearer token goes into a private curl config file

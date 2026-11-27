@@ -5,7 +5,7 @@
 ## Prerequisites
 
 - Git Bash, `curl`, and `node` on the PATH. `jq` is not needed.
-- `.secrets/cutover.env` in the main repo checkout (gitignored). It must define `SUPABASE_ACCESS_TOKEN` and `RESEND_SMTP_KEY`, both non-empty.
+- `.secrets/cutover.env` next to the script's repo (default `<repo>/.secrets/cutover.env`; from a worktree pass `CUTOVER_ENV=/c/Users/mattward/Code/mattward-platform/.secrets/cutover.env`) (gitignored). It must define `SUPABASE_ACCESS_TOKEN` and `RESEND_SMTP_KEY`, both non-empty.
 - The email template `supabase/templates/code.html` exists in the repo (created by another task).
 
 ## Usage
@@ -42,7 +42,7 @@ Field types, from the Management API schema (`https://api.supabase.com/api/v1-js
 - `external_email_enabled`, `mailer_autoconfirm`, and `disable_signup` are booleans.
 - `uri_allow_list` is one comma-separated string.
 
-The request bodies and the bearer token are written only to a private temp directory (mode 700, files 600), which is deleted on exit. The token goes to curl through a config file, not the command line.
+The request bodies and the bearer token are written only to a private temp directory under `.secrets/` (umask 077; on Windows privacy relies on the folder ACL), which is deleted on exit. The token goes to curl through a config file, not the command line.
 
 ## Tests
 

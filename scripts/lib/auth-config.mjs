@@ -103,10 +103,17 @@ export function normalizeValue(value) {
  * @param {Record<string, unknown>} actual
  * @returns {{ key: string, status: "ok" | "DIFF" | "skip" }[]}
  */
+const LIST_KEYS = ["db_schema", "uri_allow_list"];
+
+function normalizeList(value) {
+  return normalizeValue(value).split(",").map((s) => s.trim()).filter(Boolean).sort().join(",");
+}
+
 export function diffConfig(intended, actual) {
   return Object.keys(intended).map((key) => {
     if (WRITE_ONLY_KEYS.includes(key)) return { key, status: "skip" };
-    const same = normalizeValue(intended[key]) === normalizeValue(actual?.[key]);
+    const norm = LIST_KEYS.includes(key) ? normalizeList : normalizeValue;
+    const same = norm(intended[key]) === norm(actual?.[key]);
     return { key, status: same ? "ok" : "DIFF" };
   });
 }

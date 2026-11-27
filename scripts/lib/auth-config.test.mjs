@@ -134,3 +134,9 @@ test("no output of the builders, redaction and diff contains the fake secrets", 
     assert.equal(out.includes(FAKE_TOKEN), false);
   }
 });
+
+test("list keys compare as trimmed sets", async () => {
+  const { diffConfig } = await import("./auth-config.mjs");
+  const r = diffConfig({ db_schema: "public,graphql_public,todaily" }, { db_schema: "todaily, public,graphql_public" });
+  assert.equal(r[0].status, "ok");
+});
