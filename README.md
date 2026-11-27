@@ -30,7 +30,7 @@ npx -y supabase@3.4.0 start     # local Supabase stack (see note below)
 npx -y supabase@3.4.0 db reset  # apply migrations to the local stack
 ```
 
-Local Supabase: the CLI config is `supabase/config.jsonc` (the 3.4.0 CLI generates JSONC rather than TOML). The project id is `mattward-platform`.
+Local Supabase: the CLI config is `supabase/config.toml` (copied from todaily's tuned config; the 3.4.0 CLI reads TOML). The project id is `mattward-platform`. New migrations must be named after `20261201000900` (the first pushed set uses future timestamps).
 
 ## Releasing the auth package
 
