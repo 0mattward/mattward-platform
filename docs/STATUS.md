@@ -2,7 +2,7 @@
 
 Orchestrator: Opus 5.5. Started 2026-11-27. Resume from this file after a restart.
 
-Current step: Phase 1: T1.3 QA+review, T1.5 review, T1.6b1 + T1.7 coding, todaily PR #15 CI
+Current step: Phase 1: T1.4b1, T1.6b2, T1.7 fix-1 coding. Done: T0.x, T1.1, T1.2, T1.3, T1.4a, T1.5, T1.6a, C11
 
 | ID | Status | Branch | Worktree | Merge commit | Notes |
 |---|---|---|---|---|---|
@@ -12,12 +12,12 @@ Current step: Phase 1: T1.3 QA+review, T1.5 review, T1.6b1 + T1.7 coding, todail
 | T1.2 | done | p1/homepage | - | 6635e9b (mattward-app main) | homepage |
 | T1.3 | done | p1/migrations | - | 3e4b5a7 | migrations |
 | T1.4a | done | p1/maintenance | - | f474cc3 (todaily main; PR #15 CI green) | todaily maintenance mode (early merge) |
-| T1.4b | todo | p1/shared-auth | | | todaily shared auth |
+| T1.4b | b1 done (7605e1f, test:db 650/650; e2e via draft PR #16 CI), b2 coding | p1/integration | DailyGameTracker-wt/integration | | todaily shared auth |
 | T1.5 | done | p1/auth-config | - | 8e1b617 | configure-auth.sh |
 | T1.6a | done | p1/maint-remap | - | 9384d3a (TV main, deploys to Fly) | TV maintenance + remap (early merge) |
-| T1.6b | b1 done (b84e09f, review), b2 coding | p1/integration | TradeViewer-wt/code-signin | | TV code-only sign-in |
-| T1.6c | todo | p1/retire-auth-disabled | | | TV retire AUTH_DISABLED |
-| T1.7 | fix-1 | p1/cutover-scripts | mattward-platform-wt/cutover-scripts | | cutover scripts |
+| T1.6b | fix-1 (review minors+privacy); QA after | p1/integration | TradeViewer-wt/code-signin | | TV code-only sign-in |
+| T1.6c | done (38b26a4; minors in TV fix round) | p1/integration | TradeViewer-wt/code-signin | | TV retire AUTH_DISABLED |
+| T1.7 | done | p1/cutover-scripts | - | da5d8ef | cutover scripts |
 | T1.8 | todo | - | - | - | rehearsal |
 | C1-C12 | todo | - | - | - | Phase 1 cutover. C11 done early: mattward.app live (Vercel project mattward-app), www 308 to apex |
 | T2.1 | todo | p2/schema | | | dynastyff schema |
