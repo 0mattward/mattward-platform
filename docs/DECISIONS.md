@@ -8,3 +8,6 @@
 - 2026-11-27: Stack lock convention for agents: before db reset / start / stop of the local platform stack, create C:\Users\mattward\Code\.stack.lock with your task id; remove it after; wait if it exists.
 - 2026-11-27: T1.7 gets Review only (no separate QA agent): the coder's local synthetic round-trip covers the acceptance test, and T1.8 rehearses with the real exports.
 - 2026-11-27: PLAYBOOK R1 amended: pause the new project before restoring ulpinnywqncihutsuvtq (free-plan 2-active limit; found in T1.7 review).
+- 2026-11-27: todaily account deletion keeps auth.admin.deleteUser (server, service role) instead of public.delete_own_account(); same effect (auth user deleted, todaily rows cascade) and keeps its live-user check. Deviation from T1.4b step 6.
+- 2026-11-27: At C8 also point todaily's Vercel Preview env (Supabase URL/keys) at the new project, without COOKIE_DOMAIN, so previews keep working after C12 pauses the old project.
+- 2026-11-27: T1.8 gate green: real-data local import PASS, cross-app QA PASS (6 flows), full-diff reviews of todaily and TradeViewer have no blocker/major findings; minor doc fixes applied in small fix commits.

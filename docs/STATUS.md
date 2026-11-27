@@ -18,7 +18,7 @@ Current step: T1.8 rehearsal (local import of real merged data); TV fix round; T
 | T1.6b | fix-1 done (2aa1a6a, TV draft PR #28); Playwright QA in T1.8 | p1/integration | TradeViewer-wt/code-signin | | TV code-only sign-in |
 | T1.6c | done (38b26a4; minors in TV fix round) | p1/integration | TradeViewer-wt/code-signin | | TV retire AUTH_DISABLED |
 | T1.7 | done | p1/cutover-scripts | - | da5d8ef | cutover scripts |
-| T1.8 | in_progress | - | - | - | real exports OK; merge 21 users, 1 overlap; local import of real data PASS (48 checks, owner once, body 86 KB); cross-app QA + full-diff reviews running |
+| T1.8 | in_progress | - | - | - | real exports OK; merge 21 users, 1 overlap; local import of real data PASS (48 checks, owner once, body 86 KB); cross-app QA PASS (6 flows); TV full review no blocker/major; todaily full review running |
 | C1-C12 | todo | - | - | - | Phase 1 cutover. C11 done early: mattward.app live (Vercel project mattward-app), www 308 to apex |
 | T2.1 | todo | p2/schema | | | dynastyff schema |
 | T2.2a-f | todo | p2/integration | | | data layer port |
