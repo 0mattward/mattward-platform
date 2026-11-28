@@ -21,3 +21,6 @@
 - 2026-11-28: Known cross-task break until P3: TradeViewer accountDeletion/customTrades call the not-yet-ported queries.deleteLeague and values recompute (pg tx passed to SQLite functions). p2/integration is not deployable until P5 anyway.
 - 2026-11-28: jsonb writes in the TradeViewer port must use sql.json(obj) or `${text}::text::jsonb`; a JS string bound to `::jsonb` is stored as a JSON string scalar (found in T2.5 review and P1b).
 - 2026-11-28: The shared-stack lock convention was broken twice by parallel coders (P1a). From P2 on, only one coder that runs DB tests works at a time; the orchestrator re-runs the merged DB suite itself after each merge.
+- 2026-11-28: P2 note: trade inputs now tie-break by transaction_id (SQLite used rowid order); recomputeTradeValues takes no league lock (callers must). Golden parity in P5 will show any ordering drift.
+- 2026-11-28: P3: deleteLeague returns {ok:false, reason:'busy'} instead of throwing; the DELETE route maps it to 409 in P5. listLeagues ties now ordered by root, season, league_id.
+- 2026-11-28: P4: Postgres sync does ~9 round trips per storage transaction; batching deferred to T2.3b. P5 split: P5a callers + SQLite removal in src, P5b unit-test migration, P5c golden API parity + scripts.
