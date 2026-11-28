@@ -23,6 +23,7 @@ Conventions used below:
 | `scripts/cutover/export.ts --source todaily\|dynastyff --out <dir> [--local]` | Auth users and identities (both), `public` tables (todaily). Pages of 1000 rows; numeric columns exported as text | Management API (read-only) | `<dir>/auth_users.json`, `auth_identities.json`, `tables/*.json`, `manifest.json` (written last) |
 | `scripts/cutover/merge-users.ts --todaily <dir> --dynastyff <dir> --out <dir>` | Merges users by normalised email, requires `OWNER_EMAIL` as the single overlap; no shared id across sources | none | `users.json`, `identities.json`, `id_map.json`, `summary.json`; on failure `merge-error.json` |
 | `scripts/cutover/import.ts (--target <ref> \| --local [--force-local]) --merge <dir> --todaily <dir> [--dry-run]` | Checks everything, then loads auth and todaily in ONE transaction; verifies counts and FKs. `--dry-run` runs every check and prints the request body size, then stops | Management API or local stack (read-only with `--dry-run`) | nothing if a check fails or with `--dry-run`; otherwise the load and nothing else (exit 1 on any mismatch) |
+| `scripts/cutover/load-dynastyff.ts --sqlite <copy of app.db> --target local|prod [--dry-run] [--seed <n>] [--allow-any-dump-dir]` | SQLite to dynastyff. Preflight (table and column sets, account-key census, `auth.users` existence, empty target), then one transaction: load in FK order, reset identity sequences, verify row counts and 5 seeded sample rows per table; any failure rolls back. Only prod reads the secrets file (`DYNASTYFF_LOAD_DB_URL`); prod takes only a snapshot under `.secrets/` | Postgres (read-only with `--dry-run`) | nothing unless preflight passes; then the load (all or nothing) |
 | `scripts/cutover/make-synthetic.ts [--owner <addr>]` | Synthetic dumps for the rehearsal (no real data) | none | `.secrets/dumps/synthetic-{todaily,dynastyff}/` |
 
 Printed output is counts, names and the first line of a database error (with its SQLSTATE). It never prints row data.
@@ -235,6 +236,42 @@ After 1 hour without errors:
 set -a; . /c/Users/mattward/Code/mattward-platform/.secrets/cutover.env; set +a; curl -s -o /dev/null -w "%{http_code}\n" -X POST -H "Authorization: Bearer $SUPABASE_ACCESS_TOKEN" https://api.supabase.com/v1/projects/cvruvstftjwsanfbxfpd/pause
 ```
 Then update SPEC §2 (current state), STATUS, and send the one-line "Phase 1 live" notification.
+
+---
+
+## D5-D6 SQLite snapshot and load [orchestrator only]
+
+Run after D4 (maintenance on, no sync running). Run from the main checkout so the secrets file resolves. The load
+loads only a snapshot under `.secrets/`, and the prod run reads `DYNASTYFF_LOAD_DB_URL` (session pooler or direct,
+role `postgres`) from the secrets file; the orchestrator writes it there, never into the command line.
+
+D5 snapshot (the -wal is only needed when non-empty; after the checkpoint it should be empty):
+```bash
+cd /c/Users/mattward/Code/mattward-platform && fly ssh sftp get /app/data/app.db .secrets/dumps/app-<timestamp>.db -a dynastyff-trade-viewer
+```
+Checkpoint check (read-only): the -wal is empty or absent, and no sync is running (expect `0`):
+```bash
+cd /c/Users/mattward/Code/mattward-platform && fly ssh console -a dynastyff-trade-viewer -C "ls -l /app/data/app.db-wal"
+cd /c/Users/mattward/Code/mattward-platform && fly ssh console -a dynastyff-trade-viewer -C "node -e \"const D=require('better-sqlite3');const d=new D('/app/data/app.db',{readonly:true});console.log(d.prepare('select count(*) n from sync_runs where status = ?').get('running'))\""
+```
+Dry run (preflight only, writes nothing):
+```bash
+set -a; . /c/Users/mattward/Code/mattward-platform/.secrets/cutover.env; set +a; cd /c/Users/mattward/Code/mattward-platform && npx tsx scripts/cutover/load-dynastyff.ts --sqlite .secrets/dumps/app-<timestamp>.db --target prod --dry-run
+```
+D6 load (one transaction; the verification runs inside it and any mismatch rolls everything back; exit 0 only when every table is PASS and committed):
+```bash
+set -a; . /c/Users/mattward/Code/mattward-platform/.secrets/cutover.env; set +a; cd /c/Users/mattward/Code/mattward-platform && npx tsx scripts/cutover/load-dynastyff.ts --sqlite .secrets/dumps/app-<timestamp>.db --target prod
+```
+If the load fails, Fly is still the live system: turn maintenance off (`fly secrets unset MAINTENANCE_MODE -a dynastyff-trade-viewer`) and record the failure. A preflight refusal means nothing was written.
+
+Local rehearsal against a copy (T2.5 acceptance; take the stack lock first, the local target must be empty, and the
+verification output is the record). The placeholder `auth.users` rows for the copy's account ids must exist first, and
+are removed afterwards (see docs/research/auth-copy.md):
+```bash
+cd /c/Users/mattward/Code/mattward-platform-wt/p2-loader && npx tsx scripts/cutover/load-dynastyff.ts --sqlite C:/Users/mattward/Code/.tv-sqlite-copy/app.db --target local --dry-run --allow-any-dump-dir
+cd /c/Users/mattward/Code/mattward-platform-wt/p2-loader && npx tsx scripts/cutover/load-dynastyff.ts --sqlite C:/Users/mattward/Code/.tv-sqlite-copy/app.db --target local --allow-any-dump-dir
+```
+Local errors without a `.secrets` dump directory go to `%TEMP%/dynastyff-load/last-error.txt` (only with `--allow-any-dump-dir`).
 
 ---
 
