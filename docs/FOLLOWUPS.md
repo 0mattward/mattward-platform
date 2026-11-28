@@ -10,3 +10,4 @@
 - todaily CI checks out mattward-platform main unpinned; pin to a tag/SHA once Phase 2 migrations start landing.
 - Leftover PKCE code-verifier cookies (sb-*-code-verifier) stay on .mattward.app after a code sign-in until sign-out; harmless.
 - todaily wrong-code message lacks the trailing period that TradeViewer's has (cosmetic).
+- 2026-11-28: values.sync 429 back-off test is timing-flaky across files (passes alone and on reruns); follow-up.
