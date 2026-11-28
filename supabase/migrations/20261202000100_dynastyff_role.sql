@@ -48,3 +48,7 @@ begin
   end loop;
 end
 $$;
+
+-- Read double precision values back with every digit (SQLite REAL parity). Set on the role, not as a connection
+-- startup parameter, so it also applies through the Supavisor pooler. The server default here is 0 (15 digits).
+alter role dynastyff_app set extra_float_digits = 3;
