@@ -108,3 +108,6 @@ select 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', '9a9a9a9a-0000-4000-8000-00000000
        (122 - n)::text, (now() at time zone 'America/Chicago')::date - n, 300 + 10 * n, false, (300 + 10 * n)::text,
        format(E'Krillion #%s \U0001F990\n%s', 122 - n, 300 + 10 * n), 'paste', ((now() at time zone 'America/Chicago')::date - n) + time '11:00'
 from generate_series(0, 6) as n;
+
+-- 4. dynastyff server role (local only). Migrations create it nologin; production sets its own password at D3.
+alter role dynastyff_app with login password 'dynastyff_local';
