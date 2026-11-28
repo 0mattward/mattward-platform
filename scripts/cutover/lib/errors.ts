@@ -80,13 +80,17 @@ export function apiErrorMessage(status: number, body: string, token?: string): s
 }
 
 /** Converts a postgres.js (or any driver) error into a DbError with a safe message and the raw fields for the file. */
-export function dbErrorFrom(err: unknown, secrets: ReadonlyArray<string | undefined> = []): DbError {
+export function dbErrorFrom(
+  err: unknown,
+  secrets: ReadonlyArray<string | undefined> = [],
+  label = "local database error",
+): DbError {
   if (err instanceof DbError) return err;
   const e = (err ?? {}) as { message?: unknown; code?: unknown; detail?: unknown; hint?: unknown; where?: unknown };
   const message = typeof e.message === "string" ? e.message : String(err);
   const code = typeof e.code === "string" && /^[0-9A-Z]{5}$/.test(e.code) ? e.code : sqlstateOf(message);
   const line = firstErrorLine(message, secrets);
-  const safe = clip(`local database error${code ? `, SQLSTATE ${code}` : ""}${line ? `: ${line}` : ""}`, 300);
+  const safe = clip(`${label}${code ? `, SQLSTATE ${code}` : ""}${line ? `: ${line}` : ""}`, 300);
   const raw = JSON.stringify({ message, code: e.code, detail: e.detail, hint: e.hint, where: e.where });
   return new DbError(safe, raw);
 }

@@ -1,22 +1,105 @@
 import { describe, expect, it } from "vitest";
 import {
+  assertTlsAllowed,
   buildLoadPlan,
   canonicalJson,
   censusOf,
   censusProblems,
   classifyAccountKey,
   convertValue,
+  digestOf,
   dropReason,
+  isJsonObjectText,
+  keyText,
   mismatchedColumns,
   normaliseValue,
+  notNullProblems,
+  orphanCount,
   parseLoadArgs,
   pgKind,
+  placeholderFor,
   sameValue,
   sampleIndexes,
   seededRandom,
   type TargetColumn,
   type TargetTable,
 } from "./lib/dynastyff";
+
+describe("jsonb and NUL handling (review fixes)", () => {
+  it("returns the original JSON text (not a re-serialised JSON string) and places it through a text cast", () => {
+    const source = '{ "b" : 1 }';
+    expect(convertValue(source, "json", "t.raw_json")).toBe(source);
+    expect(placeholderFor(3, { kind: "json", dataType: "jsonb" })).toBe("$3::text::jsonb");
+    expect(placeholderFor(4, { kind: "text", dataType: "text" })).toBe("$4::text");
+  });
+
+  it("rejects NUL characters in text, and NUL in JSON strings or keys, without echoing the value", () => {
+    expect(() => convertValue("a\0b", "text", "t.c")).toThrow(/NUL/);
+    expect(() => convertValue('{"k":"a\\u0000b"}', "json", "t.raw_json")).toThrow(/NUL/);
+    expect(() => convertValue('{"a\\u0000":1}', "json", "t.raw_json")).toThrow(/NUL/);
+    let message = "";
+    try {
+      convertValue('{"k":"secret\\u0000value"}', "json", "t.raw_json");
+    } catch (err) {
+      message = (err as Error).message;
+    }
+    expect(message).toContain("t.raw_json");
+    expect(message).not.toContain("secret");
+  });
+
+  it("recognises JSON objects (null, arrays and scalars are not objects)", () => {
+    expect(isJsonObjectText('{"a":1}')).toBe(true);
+    expect(isJsonObjectText("[1]")).toBe(false);
+    expect(isJsonObjectText('"text"')).toBe(false);
+    expect(isJsonObjectText(null)).toBe(false);
+    expect(isJsonObjectText("not json")).toBe(false);
+  });
+
+  it("treats a string read back from a jsonb column as corruption, and compares the source text by its parsed value", () => {
+    expect(sameValue('{"a":1}', '{"a":1}', "json")).toBe(false);
+    expect(sameValue({ a: 1 }, '{"a":1}', "json")).toBe(true);
+    expect(sameValue(null, null, "json")).toBe(true);
+    expect(sameValue(null, '{"a":1}', "json")).toBe(false);
+  });
+
+  it("refuses a prod URL with sslmode=disable and accepts one that requires TLS", () => {
+    expect(() => assertTlsAllowed("postgresql://u:p@h:5432/db?sslmode=disable")).toThrow(/sslmode=disable/);
+    expect(() => assertTlsAllowed("postgresql://u:p@h:5432/db?sslmode=require")).not.toThrow();
+    expect(() => assertTlsAllowed("postgresql://u:p@h:5432/db")).not.toThrow();
+  });
+});
+
+describe("row checks (review fixes)", () => {
+  it("counts orphans only where every child key column is set, and matches on the full key", () => {
+    const parents = [{ a: 1, b: "x" }, { a: 2, b: "y" }];
+    const children = [{ a: 1, b: "x" }, { a: 1, b: "z" }, { a: null, b: "q" }, { a: 2, b: "y" }];
+    expect(orphanCount(children, ["a", "b"], parents, ["a", "b"])).toBe(1);
+    expect(orphanCount(children, ["a", "b"], [], ["a", "b"])).toBe(3);
+  });
+
+  it("reports NOT NULL columns that hold NULL, with names and counts only", () => {
+    const rows = [{ x: null, y: 1 }, { x: 2, y: null }, { x: null, y: 3 }];
+    expect(notNullProblems("t", rows, [{ name: "x", nullable: false }, { name: "y", nullable: false }])).toEqual([
+      "t.x: 2 NULL value(s) in a NOT NULL column",
+      "t.y: 1 NULL value(s) in a NOT NULL column",
+    ]);
+  });
+
+  it("digests primary keys the same way on both sides regardless of input order", () => {
+    const a = digestOf([keyText([2, "b"], ["int", "text"]), keyText([1, "a"], ["int", "text"])]);
+    const b = digestOf([keyText([1, "a"], ["int", "text"]), keyText([2, "b"], ["int", "text"])]);
+    expect(a).toBe(b);
+    expect(keyText(["ABCDEF00-0000-4000-8000-000000000000"], ["uuid"])).toBe("abcdef00-0000-4000-8000-000000000000");
+    expect(digestOf([])).toBe("d41d8cd98f00b204e9800998ecf8427e");
+  });
+
+  it("parses --rehearse and --allow-wal, and refuses --dry-run with --rehearse", () => {
+    const opts = parseLoadArgs(["--sqlite", "copy.db", "--target", "local", "--rehearse", "--allow-wal"]);
+    expect(opts.rehearse).toBe(true);
+    expect(opts.allowWal).toBe(true);
+    expect(() => parseLoadArgs(["--sqlite", "a.db", "--target", "local", "--dry-run", "--rehearse"])).toThrow(/mutually/);
+  });
+});
 
 const col = (name: string, dataType: string, extra: Partial<TargetColumn> = {}): TargetColumn => ({
   name,

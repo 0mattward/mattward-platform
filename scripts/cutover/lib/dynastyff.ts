@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import path from "node:path";
 import { parseArgs } from "node:util";
 import { type FkEdge, fkOrder } from "./sql";
@@ -178,9 +179,20 @@ export function buildLoadPlan(input: PlanInput): LoadPlan {
 // ---------------------------------------------------------------------------
 // Value conversion (SQLite value -> postgres.js parameter)
 
+/** True when a parsed JSON value holds a NUL character in a string or a key (jsonb cannot store U+0000). */
+function hasNul(value: unknown): boolean {
+  if (typeof value === "string") return value.includes("\0");
+  if (Array.isArray(value)) return value.some(hasNul);
+  if (value && typeof value === "object") {
+    return Object.entries(value).some(([k, v]) => k.includes("\0") || hasNul(v));
+  }
+  return false;
+}
+
 /**
- * Converts one SQLite value for a target column of the given kind. Errors never include the value. JSON text is parsed
- * (invalid JSON fails) and sent back as canonical text for a jsonb column.
+ * Converts one SQLite value for a target column of the given kind. Errors never include the value. JSON text must
+ * parse, and it is returned as the ORIGINAL text: the loader sends it as text and the server casts it to jsonb (a
+ * JS string sent as a jsonb parameter would be stored as a JSON string scalar). Text and JSON holding a NUL fail.
  */
 export function convertValue(value: unknown, kind: PgKind, label: string): unknown {
   if (value === null || value === undefined) return null;
@@ -198,6 +210,7 @@ export function convertValue(value: unknown, kind: PgKind, label: string): unkno
     case "text":
     case "uuid":
       if (typeof value !== "string") throw new Error(`${label}: expected text`);
+      if (value.includes("\0")) throw new Error(`${label}: contains a NUL character, which Postgres text cannot hold`);
       return value;
     case "json": {
       if (typeof value !== "string") throw new Error(`${label}: expected JSON text`);
@@ -207,11 +220,71 @@ export function convertValue(value: unknown, kind: PgKind, label: string): unkno
       } catch {
         throw new Error(`${label}: value is not valid JSON`);
       }
-      return JSON.stringify(parsed);
+      if (hasNul(parsed)) throw new Error(`${label}: contains a NUL character (U+0000), which jsonb cannot hold`);
+      return value;
     }
     case "bytea":
       if (value instanceof Uint8Array) return Buffer.from(value);
       throw new Error(`${label}: expected binary data`);
+  }
+}
+
+/** True when the value is JSON text whose top level is an object (null, arrays and scalars are not). */
+export function isJsonObjectText(value: unknown): boolean {
+  if (typeof value !== "string") return false;
+  try {
+    const parsed: unknown = JSON.parse(value);
+    return parsed !== null && typeof parsed === "object" && !Array.isArray(parsed);
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * A $n placeholder for a planned column. JSON columns take a text parameter that the server casts to the column type,
+ * so postgres.js never JSON-encodes the value (see convertValue).
+ */
+export function placeholderFor(index: number, column: { kind: PgKind; dataType: string }): string {
+  return column.kind === "json" ? `$${index}::text::${column.dataType}` : `$${index}::${column.dataType}`;
+}
+
+/** Text form of one primary-key tuple for the digest. Both sides build it the same way (uuids lowercase). */
+export function keyText(values: readonly unknown[], kinds: readonly PgKind[]): string {
+  return values.map((v, i) => (kinds[i] === "uuid" ? String(v).toLowerCase() : String(v))).join("|");
+}
+
+/** md5 over the sorted key texts, one per line. The database side sorts with COLLATE "C" to match. */
+export function digestOf(keys: readonly string[]): string {
+  return createHash("md5").update([...keys].sort().join("\n")).digest("hex");
+}
+
+/** Rows of `child` whose key (non-NULL columns) has no matching parent key. NULL keys are not checked (MATCH SIMPLE). */
+export function orphanCount(
+  childRows: readonly Record<string, unknown>[],
+  childCols: readonly string[],
+  parentRows: readonly Record<string, unknown>[],
+  parentCols: readonly string[],
+): number {
+  const parentKeys = new Set(parentRows.map((r) => JSON.stringify(parentCols.map((c) => r[c]))));
+  let orphans = 0;
+  for (const row of childRows) {
+    const key = childCols.map((c) => row[c]);
+    if (key.some((v) => v === null || v === undefined)) continue;
+    if (!parentKeys.has(JSON.stringify(key))) orphans += 1;
+  }
+  return orphans;
+}
+
+/** Postgres refuses a libpq sslmode=disable for a prod load: the prod URL must not turn TLS off. */
+export function assertTlsAllowed(url: string): void {
+  let mode: string | null;
+  try {
+    mode = new URL(url).searchParams.get("sslmode");
+  } catch {
+    throw new Error("DYNASTYFF_LOAD_DB_URL is not a valid connection URL");
+  }
+  if (mode !== null && mode.toLowerCase() === "disable") {
+    throw new Error("DYNASTYFF_LOAD_DB_URL sets sslmode=disable; the prod load requires TLS (sslmode must not be disable)");
   }
 }
 
@@ -324,13 +397,26 @@ export function normaliseValue(value: unknown, kind: PgKind): string | number | 
     case "text":
       return String(value);
     case "json":
-      return canonicalJson(typeof value === "string" ? JSON.parse(value) : value);
+      // Only the target side reaches here as a parsed object; sameValue handles JSON on its own.
+      return canonicalJson(value);
     case "bytea":
       return Buffer.from(value as Uint8Array).toString("hex");
   }
 }
 
+/**
+ * Equality of a target value (read back by postgres.js) and a source value. JSON: postgres.js parses jsonb into
+ * objects, so a STRING coming back from a jsonb column means a JSON string was stored by mistake: not equal. The
+ * source side is the original JSON text, parsed here (never the target side).
+ */
 export function sameValue(target: unknown, source: unknown, kind: PgKind): boolean {
+  if (kind === "json") {
+    const targetNull = target === null || target === undefined;
+    const sourceNull = source === null || source === undefined;
+    if (targetNull || sourceNull) return targetNull && sourceNull;
+    if (typeof target === "string" || typeof source !== "string") return false;
+    return canonicalJson(target) === canonicalJson(JSON.parse(source));
+  }
   return normaliseValue(target, kind) === normaliseValue(source, kind);
 }
 
@@ -348,8 +434,26 @@ export interface LoadOptions {
   sqlite: string;
   target: "local" | "prod";
   dryRun: boolean;
+  /** Load and verify inside the transaction, then roll back (nothing is committed). */
+  rehearse: boolean;
+  /** Accept a SQLite copy with a non-empty sibling -wal file. */
+  allowWal: boolean;
   allowAny: boolean;
   seed: number;
+}
+
+/** Problems for NOT NULL columns (non-key, non-account-key) that hold NULL in the rows to load. Names and counts only. */
+export function notNullProblems(
+  table: string,
+  rows: readonly Record<string, unknown>[],
+  columns: readonly { name: string; nullable: boolean }[],
+): string[] {
+  const problems: string[] = [];
+  for (const c of columns) {
+    const nulls = rows.filter((r) => r[c.name] === null || r[c.name] === undefined).length;
+    if (nulls > 0) problems.push(`${table}.${c.name}: ${nulls} NULL value(s) in a NOT NULL column`);
+  }
+  return problems;
 }
 
 export const DEFAULT_SEED = 20261202;
@@ -362,6 +466,8 @@ export function parseLoadArgs(argv: readonly string[]): LoadOptions {
       sqlite: { type: "string" },
       target: { type: "string" },
       "dry-run": { type: "boolean" },
+      rehearse: { type: "boolean" },
+      "allow-wal": { type: "boolean" },
       "allow-any-dump-dir": { type: "boolean" },
       seed: { type: "string" },
     },
@@ -373,5 +479,16 @@ export function parseLoadArgs(argv: readonly string[]): LoadOptions {
   if (!Number.isSafeInteger(seed) || seed < 0) throw new Error("--seed must be a non-negative whole number");
   const allowAny = Boolean(values["allow-any-dump-dir"]);
   if (allowAny && values.target !== "local") throw new Error("--allow-any-dump-dir is only valid with --target local");
-  return { sqlite: path.resolve(values.sqlite), target: values.target, dryRun: Boolean(values["dry-run"]), allowAny, seed };
+  const dryRun = Boolean(values["dry-run"]);
+  const rehearse = Boolean(values.rehearse);
+  if (dryRun && rehearse) throw new Error("--dry-run and --rehearse are mutually exclusive");
+  return {
+    sqlite: path.resolve(values.sqlite),
+    target: values.target,
+    dryRun,
+    rehearse,
+    allowWal: Boolean(values["allow-wal"]),
+    allowAny,
+    seed,
+  };
 }
