@@ -41,4 +41,5 @@ grant execute on function
 grant select on pgmq.meta to dynastyff_app;
 grant select, insert, update, delete on pgmq.q_dynastyff_sync, pgmq.a_dynastyff_sync,
   pgmq.q_dynastyff_values, pgmq.a_dynastyff_values to dynastyff_app;
-grant usage, select on all sequences in schema pgmq to dynastyff_app;
+-- Only the queues' msg_id sequences (BIGSERIAL of pgmq.q_<queue>), not every sequence in the pgmq schema.
+grant usage, select on sequence pgmq.q_dynastyff_sync_msg_id_seq, pgmq.q_dynastyff_values_msg_id_seq to dynastyff_app;
