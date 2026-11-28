@@ -23,7 +23,7 @@ Conventions used below:
 | `scripts/cutover/export.ts --source todaily\|dynastyff --out <dir> [--local]` | Auth users and identities (both), `public` tables (todaily). Pages of 1000 rows; numeric columns exported as text | Management API (read-only) | `<dir>/auth_users.json`, `auth_identities.json`, `tables/*.json`, `manifest.json` (written last) |
 | `scripts/cutover/merge-users.ts --todaily <dir> --dynastyff <dir> --out <dir>` | Merges users by normalised email, requires `OWNER_EMAIL` as the single overlap; no shared id across sources | none | `users.json`, `identities.json`, `id_map.json`, `summary.json`; on failure `merge-error.json` |
 | `scripts/cutover/import.ts (--target <ref> \| --local [--force-local]) --merge <dir> --todaily <dir> [--dry-run]` | Checks everything, then loads auth and todaily in ONE transaction; verifies counts and FKs. `--dry-run` runs every check and prints the request body size, then stops | Management API or local stack (read-only with `--dry-run`) | nothing if a check fails or with `--dry-run`; otherwise the load and nothing else (exit 1 on any mismatch) |
-| `scripts/cutover/load-dynastyff.ts --sqlite <copy of app.db> --target local|prod [--dry-run] [--seed <n>] [--allow-any-dump-dir]` | SQLite to dynastyff. Preflight (table and column sets, account-key census, `auth.users` existence, empty target), then one transaction: load in FK order, reset identity sequences, verify row counts and 5 seeded sample rows per table; any failure rolls back. Only prod reads the secrets file (`DYNASTYFF_LOAD_DB_URL`); prod takes only a snapshot under `.secrets/` | Postgres (read-only with `--dry-run`) | nothing unless preflight passes; then the load (all or nothing) |
+| `scripts/cutover/load-dynastyff.ts --sqlite <copy of app.db> --target local|prod [--dry-run \| --rehearse] [--allow-wal] [--seed <n>] [--allow-any-dump-dir]` | SQLite to dynastyff. Preflight (table and column sets, account-key census, `auth.users` existence, NOT NULL and orphan checks, empty target, conversion errors), then one transaction: load in FK order, reset identity sequences, verify row counts, primary-key digest, 5 seeded samples per table and the jsonb shape; any failure rolls back. `--rehearse` does all of it and then rolls back on purpose. Only prod reads the secrets file (`DYNASTYFF_LOAD_DB_URL`), over TLS; prod takes only a snapshot under `.secrets/` | Postgres (read-only with `--dry-run`) | nothing unless preflight passes; then the load (all or nothing; nothing with `--rehearse`) |
 | `scripts/cutover/make-synthetic.ts [--owner <addr>]` | Synthetic dumps for the rehearsal (no real data) | none | `.secrets/dumps/synthetic-{todaily,dynastyff}/` |
 
 Printed output is counts, names and the first line of a database error (with its SQLSTATE). It never prints row data.
@@ -245,14 +245,89 @@ Run after D4 (maintenance on, no sync running). Run from the main checkout so th
 loads only a snapshot under `.secrets/`, and the prod run reads `DYNASTYFF_LOAD_DB_URL` (session pooler or direct,
 role `postgres`) from the secrets file; the orchestrator writes it there, never into the command line.
 
-D5 snapshot (the -wal is only needed when non-empty; after the checkpoint it should be empty):
+D5 snapshot: a consistent single file, made ON THE MACHINE with SQLite's online backup API (not a raw copy of app.db, whose
+-wal may hold committed pages). Nothing here touches the live app.db; the only file we create on the machine is the
+temp copy `/app/data/snap.db`, which step 6 removes.
+
+1. Write the on-machine script and the local verifier under the main checkout's `.secrets/dumps` (it is not a secret,
+   but it is kept with the dumps):
 ```bash
-cd /c/Users/mattward/Code/mattward-platform && fly ssh sftp get /app/data/app.db .secrets/dumps/app-<timestamp>.db -a dynastyff-trade-viewer
+cd /c/Users/mattward/Code/mattward-platform && mkdir -p .secrets/dumps && cat > .secrets/dumps/snap.cjs <<'EOF'
+// Runs on the Fly machine: node /tmp/snap.cjs check|snapshot|remove. Prints flags and table counts only.
+const fs = require('fs');
+const { createRequire } = require('module');
+const D = createRequire('/app/package.json')('better-sqlite3');
+const SRC = '/app/data/app.db';
+const SNAP = '/app/data/snap.db';
+const open = (file) => new D(file, { readonly: true, fileMustExist: true });
+const running = (db) => db.prepare("select count(*) as n from sync_runs where status = 'running'").get().n;
+const counts = (db) => {
+  const out = {};
+  const names = db.prepare("select name from sqlite_master where type = 'table' and name not like 'sqlite_%' order by name").all();
+  for (const { name } of names) out[name] = db.prepare('select count(*) as n from "' + name.replace(/"/g, '""') + '"').get().n;
+  return out;
+};
+(async () => {
+  const cmd = process.argv[2];
+  if (cmd === 'check') {
+    const db = open(SRC);
+    const n = running(db);
+    db.close();
+    const walBytes = fs.existsSync(SRC + '-wal') ? fs.statSync(SRC + '-wal').size : 0;
+    console.log(JSON.stringify({ runningSyncs: n, walBytes }));
+  } else if (cmd === 'snapshot') {
+    if (fs.existsSync(SNAP)) throw new Error('snap.db already exists; run remove first');
+    const src = open(SRC);
+    const n = running(src);
+    if (n !== 0) { src.close(); throw new Error('a sync is running (' + n + '); refusing to snapshot'); }
+    await src.backup(SNAP);
+    src.close();
+    const snap = open(SNAP);
+    console.log(JSON.stringify({ quickCheck: snap.prepare('pragma quick_check').all().map((r) => Object.values(r)[0]), counts: counts(snap) }));
+    snap.close();
+  } else if (cmd === 'remove') {
+    for (const f of [SNAP, SNAP + '-wal', SNAP + '-shm']) if (fs.existsSync(f)) fs.unlinkSync(f);
+    console.log('removed snap.db');
+  } else {
+    throw new Error('usage: node /tmp/snap.cjs check|snapshot|remove');
+  }
+})().catch((e) => { console.error('error: ' + e.message); process.exit(1); });
+EOF
+cat > .secrets/dumps/verify-snap.cjs <<'EOF'
+// Local check of a downloaded snapshot: node verify-snap.cjs <file>. Prints the quick_check result and table counts.
+const { DatabaseSync } = require('node:sqlite');
+const db = new DatabaseSync(process.argv[2], { readOnly: true });
+const out = {};
+for (const { name } of db.prepare("select name from sqlite_master where type = 'table' and name not like 'sqlite_%' order by name").all()) {
+  out[name] = db.prepare('select count(*) as n from "' + name.replace(/"/g, '""') + '"').get().n;
+}
+console.log(JSON.stringify({ quickCheck: db.prepare('pragma quick_check').all().map((r) => Object.values(r)[0]), counts: out }));
+db.close();
+EOF
 ```
-Checkpoint check (read-only): the -wal is empty or absent, and no sync is running (expect `0`):
+2. Upload the script and check (read-only apart from the upload to /tmp). Expect `runningSyncs` `0`; the snapshot step refuses otherwise:
 ```bash
-cd /c/Users/mattward/Code/mattward-platform && fly ssh console -a dynastyff-trade-viewer -C "ls -l /app/data/app.db-wal"
-cd /c/Users/mattward/Code/mattward-platform && fly ssh console -a dynastyff-trade-viewer -C "node -e \"const D=require('better-sqlite3');const d=new D('/app/data/app.db',{readonly:true});console.log(d.prepare('select count(*) n from sync_runs where status = ?').get('running'))\""
+cd /c/Users/mattward/Code/mattward-platform && fly ssh sftp put .secrets/dumps/snap.cjs /tmp/snap.cjs -a dynastyff-trade-viewer
+cd /c/Users/mattward/Code/mattward-platform && fly ssh console -a dynastyff-trade-viewer -C "node /tmp/snap.cjs check"
+```
+3. Take the snapshot on the machine. It prints `quickCheck` and the table counts (note them):
+```bash
+cd /c/Users/mattward/Code/mattward-platform && fly ssh console -a dynastyff-trade-viewer -C "node /tmp/snap.cjs snapshot"
+```
+4. Download it and verify locally. `quickCheck` must be `["ok"]` and `counts` must equal step 3's counts exactly:
+```bash
+cd /c/Users/mattward/Code/mattward-platform && fly ssh sftp get /app/data/snap.db .secrets/dumps/app-<timestamp>.db -a dynastyff-trade-viewer
+cd /c/Users/mattward/Code/mattward-platform && node .secrets/dumps/verify-snap.cjs .secrets/dumps/app-<timestamp>.db
+```
+5. Remove the temp snapshot and the uploaded script from the machine (our files, not user data):
+```bash
+cd /c/Users/mattward/Code/mattward-platform && fly ssh console -a dynastyff-trade-viewer -C "node /tmp/snap.cjs remove && rm -f /tmp/snap.cjs"
+```
+
+Rehearsal against prod (optional, before D6; the dynastyff tables are empty, so the whole load and its verification run
+and then ROLLBACK, leaving nothing behind; it reads the snapshot and writes nothing that survives):
+```bash
+set -a; . /c/Users/mattward/Code/mattward-platform/.secrets/cutover.env; set +a; cd /c/Users/mattward/Code/mattward-platform && npx tsx scripts/cutover/load-dynastyff.ts --sqlite .secrets/dumps/app-<timestamp>.db --target prod --rehearse
 ```
 Dry run (preflight only, writes nothing):
 ```bash
@@ -262,16 +337,32 @@ D6 load (one transaction; the verification runs inside it and any mismatch rolls
 ```bash
 set -a; . /c/Users/mattward/Code/mattward-platform/.secrets/cutover.env; set +a; cd /c/Users/mattward/Code/mattward-platform && npx tsx scripts/cutover/load-dynastyff.ts --sqlite .secrets/dumps/app-<timestamp>.db --target prod
 ```
+Prod TLS: `--target prod` connects with `ssl: 'require'` and refuses a `DYNASTYFF_LOAD_DB_URL` that sets `sslmode=disable`. Prod takes only a snapshot under `.secrets/`, and a SQLite file with a non-empty sibling `-wal` is refused unless `--allow-wal` (the snapshot above has none). Prod errors are labelled "production database error".
+
 If the load fails, Fly is still the live system: turn maintenance off (`fly secrets unset MAINTENANCE_MODE -a dynastyff-trade-viewer`) and record the failure. A preflight refusal means nothing was written.
+
+Load checks, in order (all inside the one transaction unless noted): preflight (before any write): table and column sets, account-key census, NOT NULL and orphan checks per foreign key on the rows to load, empty target, and conversion errors (invalid JSON, a NUL character in text or JSON). Load: FK order, batches of 1,000, identity sequences reset. Verify: row counts, md5 of the ordered primary keys (tables up to 200k rows), 5 seeded samples per table, and the jsonb check (every `raw_json` must be a JSON object, counted against the source). Session timeouts inside the transaction: lock 5 s, statement 300 s, idle 60 s.
 
 Local rehearsal against a copy (T2.5 acceptance; take the stack lock first, the local target must be empty, and the
 verification output is the record). The placeholder `auth.users` rows for the copy's account ids must exist first, and
 are removed afterwards (see docs/research/auth-copy.md):
 ```bash
 cd /c/Users/mattward/Code/mattward-platform-wt/p2-loader && npx tsx scripts/cutover/load-dynastyff.ts --sqlite C:/Users/mattward/Code/.tv-sqlite-copy/app.db --target local --dry-run --allow-any-dump-dir
+cd /c/Users/mattward/Code/mattward-platform-wt/p2-loader && npx tsx scripts/cutover/load-dynastyff.ts --sqlite C:/Users/mattward/Code/.tv-sqlite-copy/app.db --target local --rehearse --allow-any-dump-dir
 cd /c/Users/mattward/Code/mattward-platform-wt/p2-loader && npx tsx scripts/cutover/load-dynastyff.ts --sqlite C:/Users/mattward/Code/.tv-sqlite-copy/app.db --target local --allow-any-dump-dir
 ```
-Local errors without a `.secrets` dump directory go to `%TEMP%/dynastyff-load/last-error.txt` (only with `--allow-any-dump-dir`).
+`--rehearse` runs the whole load and verification and then rolls back (it must print PASS and leave 0 rows). Then the real
+local load, then empty the local dynastyff tables again (`delete from dynastyff.transactions` and the other tables the
+load filled) and release the stack lock.
+
+Local errors with `--allow-any-dump-dir` go to `<worktree>/.secrets/dumps/local-rehearsal/last-error.txt`.
+
+Integration test of the loader (local stack only, DB-free by default; `npm run cutover:test` skips it). It loads a
+three-row SQLite file with `--rehearse` and then for real, asserts `jsonb_typeof(raw_json) = 'object'`, and deletes its
+rows afterwards. Take the stack lock first and run it from the worktree:
+```bash
+cd /c/Users/mattward/Code/mattward-platform-wt/p2-loader && DYNASTYFF_LOADER_IT=1 npx vitest run scripts/cutover/load-dynastyff.integration.test.ts
+```
 
 ---
 
