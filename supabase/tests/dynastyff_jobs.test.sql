@@ -1,6 +1,6 @@
 -- dynastyff background jobs (SPEC §6; PLAYBOOK T2.3a). Run with: npx supabase test db
 begin;
-select plan(8);
+select plan(11);
 
 select ok(exists (select 1 from pg_extension where extname = 'pg_cron') and exists (select 1 from pg_extension where extname = 'pg_net')
           and exists (select 1 from pg_extension where extname = 'supabase_vault'),
@@ -32,6 +32,19 @@ select ok(has_function_privilege('postgres', 'dynastyff.tick_request()', 'EXECUT
 
 select ok(not has_schema_privilege('anon', 'dynastyff', 'USAGE') and not has_schema_privilege('authenticated', 'dynastyff', 'USAGE'),
           'anon and authenticated cannot reach the dynastyff schema');
+
+
+-- Tick lease (20261202001100): one row per runner name, RLS on, the server role only.
+select ok((select c.relrowsecurity from pg_class c join pg_namespace n on n.oid = c.relnamespace
+            where n.nspname = 'dynastyff' and c.relname = 'job_lease'),
+          'job_lease has row level security');
+select ok(has_table_privilege('dynastyff_app', 'dynastyff.job_lease', 'SELECT,INSERT,UPDATE,DELETE')
+          and not has_table_privilege('anon', 'dynastyff.job_lease', 'SELECT')
+          and not has_table_privilege('authenticated', 'dynastyff.job_lease', 'SELECT'),
+          'dynastyff_app can use job_lease; anon and authenticated cannot');
+select ok(exists (select 1 from pg_db_role_setting s join pg_roles r on r.oid = s.setrole
+                   where r.rolname = 'dynastyff_app' and 'idle_in_transaction_session_timeout=90s' = any (s.setconfig)),
+          'dynastyff_app sets idle_in_transaction_session_timeout to 90s');
 
 
 select * from finish();
