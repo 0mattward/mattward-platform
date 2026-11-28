@@ -20,3 +20,4 @@
 - 2026-11-28: T2.4 relies on Vercel overwriting X-Forwarded-For/X-Real-IP with the client IP (Vercel docs). Rate-limit buckets use unsalted sha256 of email/IP (follow-up: HMAC with a server secret).
 - 2026-11-28: Known cross-task break until P3: TradeViewer accountDeletion/customTrades call the not-yet-ported queries.deleteLeague and values recompute (pg tx passed to SQLite functions). p2/integration is not deployable until P5 anyway.
 - 2026-11-28: jsonb writes in the TradeViewer port must use sql.json(obj) or `${text}::text::jsonb`; a JS string bound to `::jsonb` is stored as a JSON string scalar (found in T2.5 review and P1b).
+- 2026-11-28: The shared-stack lock convention was broken twice by parallel coders (P1a). From P2 on, only one coder that runs DB tests works at a time; the orchestrator re-runs the merged DB suite itself after each merge.

@@ -21,10 +21,10 @@ Current step: Phase 1 LIVE. Phase 2: T2.1 review, T2.2a coding
 | T1.8 | done (gate green) | - | - | - | real exports OK; merge 21 users, 1 overlap; local import of real data PASS (48 checks, owner once, body 86 KB); cross-app QA PASS (6 flows); TV full review no blocker/major; todaily full review running |
 | C1-C12 | done (C12 02:35Z: todaily old project paused): maintenance 22:48Z–23:16Z; TV project paused; new project rjvzksuoqxidgbolhetx; import PASS 21 users; todaily main 360fc78, TV main a541afa; remap applied (2 leagues); C10 smoke PASS | - | - | - | Phase 1 cutover. C11 done early: mattward.app live (Vercel project mattward-app), www 308 to apex |
 | T2.1 | done | p2/schema | - | d64b6ce (main, not pushed to prod) | dynastyff schema |
-| T2.2a-f | a,b done (b fix round running); G golden done (p2/golden b44f79e, 149 responses, merge pending); P1b done (p2/p1b, merge pending), P1a coding; T2.4 merged into p2/integration (f9d8528) | p2/integration | TradeViewer-wt/p2 | | data layer port |
+| T2.2a-f | a,b(+fix),G,P1a,P1b merged in p2/integration 744a23c (test:db 133 pass); P2 values compute coding | p2/integration | TradeViewer-wt/p2 | | data layer port |
 | T2.3a-c | todo | p2/integration | | | jobs |
 | T2.4 | done (merged f9d8528) | p2/rate-events | TradeViewer-wt/p2-rate | | in-memory state to PG |
-| T2.5 | fix-1 (jsonb blocker, WAL snapshot, SSL) | p2/loader | mattward-platform-wt/p2-loader | | SQLite loader |
+| T2.5 | done | p2/loader | - | 92a0d61 | SQLite loader |
 | T2.6 | done (in p2/integration) | p2/vercel | - | 0e39412 | Vercel config |
 | T2.7 | todo | - | - | - | rehearsal |
 | D1-D11 | todo | - | - | - | Phase 2 cutover |
