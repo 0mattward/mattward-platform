@@ -25,3 +25,4 @@
 - 2026-11-28: P3: deleteLeague returns {ok:false, reason:'busy'} instead of throwing; the DELETE route maps it to 409 in P5. listLeagues ties now ordered by root, season, league_id.
 - 2026-11-28: P4: Postgres sync does ~9 round trips per storage transaction; batching deferred to T2.3b. P5 split: P5a callers + SQLite removal in src, P5b unit-test migration, P5c golden API parity + scripts.
 - 2026-11-28: P5a: startSync re-checks under the league lock after the budget record commits; worst case one extra budget count when two adds race. Accepted.
+- 2026-11-28: Tick redesigned after T2.7 review: lease row (dynastyff.job_lease) instead of a long advisory-lock transaction; per-message autocommit queue ops; fetch timeouts; valuation_stamp fans out per root.
