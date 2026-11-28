@@ -15,6 +15,8 @@ Non-goals (for now): portfolio/"skills showcase" content beyond a first version,
 
 ## 2. Current state (as surveyed 2026-11-27)
 
+**Update 2026-11-28 (Phase 1 live):** Supabase project `mattward-app` (ref `rjvzksuoqxidgbolhetx`, us-east-2, free) holds all auth (21 merged users) and todaily data in schema `todaily`. todaily (Vercel) and TradeViewer (still Fly + SQLite) both sign in with 6-digit codes against it and share the session cookie on `.mattward.app`. Homepage live at `https://mattward.app` (Vercel project `mattward-app`). Old projects `cvruvstftjwsanfbxfpd` and `ulpinnywqncihutsuvtq` are paused (backups; owner deletes after ~90 days). The table below is the pre-consolidation survey.
+
 | | todaily (`DailyGameTracker/`) | dynastyff trade viewer (`TradeViewer/`) |
 |---|---|---|
 | Stack | Next.js 16.4, React 19.3, `@supabase/ssr` 0.12 | Next.js 15.5, React 19.3, `@supabase/ssr` 0.12, better-sqlite3, TanStack Query |
