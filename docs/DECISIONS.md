@@ -13,3 +13,4 @@
 - 2026-11-27: T1.8 gate green: real-data local import PASS, cross-app QA PASS (6 flows), full-diff reviews of todaily and TradeViewer have no blocker/major findings; minor doc fixes applied in small fix commits.
 - 2026-11-27: New Supabase project mattward-app ref rjvzksuoqxidgbolhetx (us-east-2, free, $0).
 - 2026-11-27: Phase 2 agents use C:\Users\mattward\Code\.tv-sqlite-copy\app.db (checkpointed copy of the owner's local TradeViewer/data/app.db, as PLAYBOOK T2.1 prescribes), read-only, never printing row data. The production snapshot (D5) stays in .secrets/dumps and is loaded by the orchestrator only.
+- 2026-11-28: T2.3a tick worker takes its advisory lock on a session-mode connection (DATABASE_URL_SESSION, Supavisor session pooler 5432) or uses pg_try_advisory_xact_lock; never a session lock through the transaction pooler (6543). From T2.1 review.

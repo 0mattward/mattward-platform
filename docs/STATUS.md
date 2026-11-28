@@ -20,8 +20,8 @@ Current step: Phase 1 LIVE. Phase 2: T2.1 review, T2.2a coding
 | T1.7 | done | p1/cutover-scripts | - | da5d8ef | cutover scripts |
 | T1.8 | done (gate green) | - | - | - | real exports OK; merge 21 users, 1 overlap; local import of real data PASS (48 checks, owner once, body 86 KB); cross-app QA PASS (6 flows); TV full review no blocker/major; todaily full review running |
 | C1-C12 | done (C12 02:35Z: todaily old project paused): maintenance 22:48Z–23:16Z; TV project paused; new project rjvzksuoqxidgbolhetx; import PASS 21 users; todaily main 360fc78, TV main a541afa; remap applied (2 leagues); C10 smoke PASS | - | - | - | Phase 1 cutover. C11 done early: mattward.app live (Vercel project mattward-app), www 308 to apex |
-| T2.1 | review | p2/schema | mattward-platform-wt/p2-schema | | dynastyff schema |
-| T2.2a-f | T2.2a in_progress | p2/integration | TradeViewer-wt/p2 | | data layer port |
+| T2.1 | done | p2/schema | - | d64b6ce (main, not pushed to prod) | dynastyff schema |
+| T2.2a-f | T2.2a done (c8e3807), T2.2b coding | p2/integration | TradeViewer-wt/p2 | | data layer port |
 | T2.3a-c | todo | p2/integration | | | jobs |
 | T2.4 | todo | | | | in-memory state to PG |
 | T2.5 | todo | | | | SQLite loader |
