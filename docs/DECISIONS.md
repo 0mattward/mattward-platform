@@ -24,3 +24,4 @@
 - 2026-11-28: P2 note: trade inputs now tie-break by transaction_id (SQLite used rowid order); recomputeTradeValues takes no league lock (callers must). Golden parity in P5 will show any ordering drift.
 - 2026-11-28: P3: deleteLeague returns {ok:false, reason:'busy'} instead of throwing; the DELETE route maps it to 409 in P5. listLeagues ties now ordered by root, season, league_id.
 - 2026-11-28: P4: Postgres sync does ~9 round trips per storage transaction; batching deferred to T2.3b. P5 split: P5a callers + SQLite removal in src, P5b unit-test migration, P5c golden API parity + scripts.
+- 2026-11-28: P5a: startSync re-checks under the league lock after the budget record commits; worst case one extra budget count when two adds race. Accepted.
