@@ -1,6 +1,6 @@
 -- Platform invariants (SPEC D3, D14, D15). Run with: npx supabase test db
 begin;
-select plan(31);
+select plan(35);
 
 select is((select count(*)::int from pg_class c join pg_namespace n on n.oid = c.relnamespace
            where n.nspname = 'public' and c.relkind in ('r','p','v','m','f')), 0, 'public has no relations');
@@ -103,6 +103,20 @@ select is((select count(*)::int from pg_constraint k join pg_class c on c.oid = 
 select is((select count(*)::int from pgmq.meta where queue_name in ('dynastyff_sync', 'dynastyff_values')), 2,
           'both dynastyff queues exist');
 
+select is((select count(*)::int from pg_proc p join pg_namespace n on n.oid = p.pronamespace,
+           aclexplode(coalesce(p.proacl, acldefault('f', p.proowner))) a
+           where n.nspname = 'pgmq' and a.grantee = 0 and a.privilege_type = 'EXECUTE'), 0,
+          'PUBLIC has no EXECUTE on pgmq functions');
+
+select ok(exists (select 1 from pg_attribute a where a.attrelid = 'dynastyff.transaction_players'::regclass
+                    and a.attname = 'seq' and a.attidentity = 'd'),
+          'transaction_players.seq is a generated-by-default identity (SQLite rowid order)');
+
+select is((select count(*)::int from pg_constraint k join pg_class c on c.oid = k.conrelid join pg_namespace n on n.oid = c.relnamespace
+           where n.nspname = 'dynastyff' and k.contype = 'f' and k.confdeltype = 'c'
+             and k.confrelid in ('dynastyff.transactions'::regclass, 'dynastyff.trade_values'::regclass)), 7,
+          'seven transaction child foreign keys cascade on delete');
+
 -- dynastyff_app can run DML. The migration role is not a member with SET, so grant it for this transaction only.
 grant dynastyff_app to current_user with set true;
 insert into auth.users (id, aud, role, email) values ('eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee', 'authenticated', 'authenticated', 'pgtap2@example.test');
@@ -115,12 +129,17 @@ select set_config('t21.feedback_left', (select count(*)::text from dynastyff.fee
 select set_config('t21.msg_id', (select pgmq.send('dynastyff_sync', '{"k":"pgtap"}'::jsonb)::text), true);
 select set_config('t21.read', (select count(*)::text from pgmq.read('dynastyff_sync', 30, 100) where msg_id = current_setting('t21.msg_id')::bigint), true);
 select set_config('t21.deleted', (select pgmq.delete('dynastyff_sync', current_setting('t21.msg_id')::bigint)::text), true);
+select set_config('t21.msg2', (select pgmq.send('dynastyff_sync', '{"k":"pgtap2"}'::jsonb)::text), true);
+select set_config('t21.vt', (select count(*)::text from pgmq.set_vt('dynastyff_sync', current_setting('t21.msg2')::bigint, 30)), true);
+select set_config('t21.archived', (select pgmq.archive('dynastyff_sync', current_setting('t21.msg2')::bigint)::text), true);
 reset role;
 
 select is(current_setting('t21.feedback_updated'), '1', 'dynastyff_app inserts and updates dynastyff rows');
 select is(current_setting('t21.feedback_left'), '0', 'dynastyff_app deletes dynastyff rows');
 select is(current_setting('t21.read'), '1', 'dynastyff_app sends and reads pgmq messages');
 select ok(current_setting('t21.deleted') = 'true', 'dynastyff_app deletes pgmq messages');
+select ok(current_setting('t21.vt') = '1' and current_setting('t21.archived') = 'true',
+          'dynastyff_app sets visibility timeouts and archives pgmq messages');
 
 select ok(exists (select 1 from pg_db_role_setting s where s.setrole = 'dynastyff_app'::regrole
                     and 'search_path=dynastyff, public, extensions' = any(s.setconfig)),

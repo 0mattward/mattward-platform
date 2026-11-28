@@ -16,11 +16,27 @@ end
 $$;
 
 -- Queue tables and functions are owned by the migration role; nothing is granted to anon, authenticated or public.
--- All pgmq functions, not only the ones TradeViewer calls: pgmq.send and friends call internal overloads (verified as
--- dynastyff_app: "permission denied for function send" without it).
+-- pgmq grants EXECUTE on its functions to PUBLIC by default; remove it so only the roles granted below can call them.
 revoke all on schema pgmq from public, anon, authenticated;
+revoke execute on all functions in schema pgmq from public;
 grant usage on schema pgmq to dynastyff_app;
-grant execute on all functions in schema pgmq to dynastyff_app;
+-- Narrowed to the queue API TradeViewer calls (send, send_batch, read, delete, archive, set_vt, metrics: every overload)
+-- plus format_table_name, the only helper those bodies call (closure taken from the pgmq 1.5.x function bodies:
+-- read_with_poll, pop and metrics_all are not reached). Not granted: pgmq.create and the other admin functions. A pgmq
+-- upgrade that adds an overload the queue API calls needs a grant here (the pgTAP test catches it).
+grant execute on function
+  pgmq.send(text, jsonb), pgmq.send(text, jsonb, integer), pgmq.send(text, jsonb, timestamptz),
+  pgmq.send(text, jsonb, jsonb), pgmq.send(text, jsonb, jsonb, integer), pgmq.send(text, jsonb, jsonb, timestamptz),
+  pgmq.send_batch(text, jsonb[]), pgmq.send_batch(text, jsonb[], integer), pgmq.send_batch(text, jsonb[], timestamptz),
+  pgmq.send_batch(text, jsonb[], jsonb[]), pgmq.send_batch(text, jsonb[], jsonb[], integer),
+  pgmq.send_batch(text, jsonb[], jsonb[], timestamptz),
+  pgmq.read(text, integer, integer, jsonb),
+  pgmq.delete(text, bigint), pgmq.delete(text, bigint[]),
+  pgmq.archive(text, bigint), pgmq.archive(text, bigint[]),
+  pgmq.set_vt(text, bigint, integer),
+  pgmq.metrics(text),
+  pgmq.format_table_name(text, text)
+  to dynastyff_app;
 
 grant select on pgmq.meta to dynastyff_app;
 grant select, insert, update, delete on pgmq.q_dynastyff_sync, pgmq.a_dynastyff_sync,
