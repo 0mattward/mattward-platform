@@ -1,6 +1,6 @@
 -- dynastyff background jobs (SPEC §6; PLAYBOOK T2.3a). Run with: npx supabase test db
 begin;
-select plan(11);
+select plan(13);
 
 select ok(exists (select 1 from pg_extension where extname = 'pg_cron') and exists (select 1 from pg_extension where extname = 'pg_net')
           and exists (select 1 from pg_extension where extname = 'supabase_vault'),
@@ -46,6 +46,16 @@ select ok(exists (select 1 from pg_db_role_setting s join pg_roles r on r.oid = 
                    where r.rolname = 'dynastyff_app' and 'idle_in_transaction_session_timeout=90s' = any (s.setconfig)),
           'dynastyff_app sets idle_in_transaction_session_timeout to 90s');
 
+-- Queue sequences (20261202001200): dynastyff_app reaches only its two queues' msg_id sequences. The probe queue exists only in
+-- this transaction, so the check covers a queue created after the grants.
+select pgmq.create('dynastyff_probe');
+select ok(has_sequence_privilege('dynastyff_app', 'pgmq.q_dynastyff_sync_msg_id_seq', 'USAGE')
+          and has_sequence_privilege('dynastyff_app', 'pgmq.q_dynastyff_values_msg_id_seq', 'USAGE')
+          and not has_sequence_privilege('dynastyff_app', 'pgmq.q_dynastyff_probe_msg_id_seq', 'USAGE'),
+          'dynastyff_app has USAGE on its two queues'' sequences and not on another queue''s sequence');
+select ok(not has_sequence_privilege('dynastyff_app', 'pgmq.q_dynastyff_probe_msg_id_seq', 'SELECT'),
+          'dynastyff_app cannot read another queue''s sequence');
+select pgmq.drop_queue('dynastyff_probe');
 
 select * from finish();
 rollback;
