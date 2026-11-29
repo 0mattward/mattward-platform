@@ -27,4 +27,4 @@ Current step: Phase 1 LIVE. Phase 2: T2.1 review, T2.2a coding
 | T2.5 | done | p2/loader | - | 92a0d61 | SQLite loader |
 | T2.6 | done (in p2/integration) | p2/vercel | - | 0e39412 | Vercel config |
 | T2.7 | in_progress | - | - | - | rehearsal |
-| D1-D11 | D2 done (Vercel project dynastyff: git connected, 8 prod env vars, Fluid on, Node 22, no domain) | - | - | - | Phase 2 cutover |
+| D1-D11 | D4 maintenance 09:54Z; D5 snapshot app-20261129T095522Z.db; D6 load committed 48 tables; D1, D3 done 09:55Z (6 migrations pushed, role login, Vault secrets); D2 done (Vercel project dynastyff: git connected, 8 prod env vars, Fluid on, Node 22, no domain) | - | - | - | Phase 2 cutover |
