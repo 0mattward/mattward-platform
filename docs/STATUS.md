@@ -2,7 +2,7 @@
 
 Orchestrator: Opus 5.5. Started 2026-11-27. Resume from this file after a restart.
 
-Current step: Phase 1 LIVE. Phase 2: T2.1 review, T2.2a coding
+Current step: Phase 1 LIVE. Phase 2 cutover at D7 (passed); D8 held by owner until tick fix-2 re-review and rehearsal 2 pass (both running 2026-11-29 19:40Z). TV stays in maintenance.
 
 | ID | Status | Branch | Worktree | Merge commit | Notes |
 |---|---|---|---|---|---|
@@ -26,5 +26,5 @@ Current step: Phase 1 LIVE. Phase 2: T2.1 review, T2.2a coding
 | T2.4 | done (merged f9d8528) | p2/rate-events | TradeViewer-wt/p2-rate | | in-memory state to PG |
 | T2.5 | done | p2/loader | - | 92a0d61 | SQLite loader |
 | T2.6 | done (in p2/integration) | p2/vercel | - | 0e39412 | Vercel config |
-| T2.7 | in_progress | - | - | - | rehearsal |
-| D1-D11 | D4 maintenance 09:54Z; D5 snapshot app-20261129T095522Z.db; D6 load committed 48 tables; D1, D3 done 09:55Z (6 migrations pushed, role login, Vault secrets); D2 done (Vercel project dynastyff: git connected, 8 prod env vars, Fluid on, Node 22, no domain) | - | - | - | Phase 2 cutover |
+| T2.7 | in_progress | - | - | - | rehearsal 1 PASS; redesign re-review 2 majors -> fix-2 merged (TV 6c349e1/fb693fa, platform ca224af); earlier rehearsal-2 runs incomplete (usage limit); fix-2 re-review + rehearsal 2 re-run started 19:40Z |
+| D1-D11 | D7 PASS 19:45Z (TV main 4a32071 deployed to Vercel prod; smoke on vercel.app via share link: health, sign-in, me, leagues 200, usage 204, host-only secure cookie, sign-out; smoke user deleted, no orphans); D4 maintenance 09:54Z; D5 snapshot app-20261129T095522Z.db; D6 load committed 48 tables; D1, D3 done 09:55Z (6 migrations pushed, role login, Vault secrets); D2 done (Vercel project dynastyff: git connected, 8 prod env vars, Fluid on, Node 22, no domain) | - | - | - | Phase 2 cutover |
