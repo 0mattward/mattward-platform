@@ -2,7 +2,7 @@
 
 Orchestrator: Opus 5.5. Started 2026-11-27. Resume from this file after a restart.
 
-Current step: Phase 1 LIVE. Phase 2 cutover at D7 (passed); D8 held by owner until tick fix-2 re-review and rehearsal 2 pass (both running 2026-11-29 19:40Z). TV stays in maintenance.
+Current step: Phase 1 LIVE. Phase 2: D8 DNS switched 20:34Z, D9 smoke PASS; D10 Fly scale 0 + 1 h watch.
 
 | ID | Status | Branch | Worktree | Merge commit | Notes |
 |---|---|---|---|---|---|
@@ -26,5 +26,5 @@ Current step: Phase 1 LIVE. Phase 2 cutover at D7 (passed); D8 held by owner unt
 | T2.4 | done (merged f9d8528) | p2/rate-events | TradeViewer-wt/p2-rate | | in-memory state to PG |
 | T2.5 | done | p2/loader | - | 92a0d61 | SQLite loader |
 | T2.6 | done (in p2/integration) | p2/vercel | - | 0e39412 | Vercel config |
-| T2.7 | in_progress | - | - | - | rehearsal 1 PASS; redesign re-review 2 majors -> fix-2 merged (TV 6c349e1/fb693fa, platform ca224af); earlier rehearsal-2 runs incomplete (usage limit); rehearsal 2 PASS 7/7 on fb693fa (load 48 tables, cron 200s, all UI routes, real refresh 15.5 s, poison archived unrun, account delete clean); fix-2 re-review: 1 major (latent archive_seed deadline) -> fix round 3 coding |
-| D1-D11 | D7 PASS 19:45Z (TV main 4a32071 deployed to Vercel prod; smoke on vercel.app via share link: health, sign-in, me, leagues 200, usage 204, host-only secure cookie, sign-out; smoke user deleted, no orphans); D4 maintenance 09:54Z; D5 snapshot app-20261129T095522Z.db; D6 load committed 48 tables; D1, D3 done 09:55Z (6 migrations pushed, role login, Vault secrets); D2 done (Vercel project dynastyff: git connected, 8 prod env vars, Fluid on, Node 22, no domain) | - | - | - | Phase 2 cutover |
+| T2.7 | done | - | - | - | rehearsal 1 PASS; redesign re-review 2 majors -> fix-2 merged (TV 6c349e1/fb693fa, platform ca224af); earlier rehearsal-2 runs incomplete (usage limit); rehearsal 2 PASS 7/7 on fb693fa (load 48 tables, cron 200s, all UI routes, real refresh 15.5 s, poison archived unrun, account delete clean); fix-2 re-review: 1 major (latent archive_seed deadline) -> fix round 3 merged (17a1e78), re-review no blocker/major | 
+| D1-D11 | D8 20:34Z Fly CNAME removed, domain on Vercel, /login 200 server Vercel 20:35Z; pg_net kept the old DNS until net.worker_restart() 20:48Z, ticks 200 since; D9 PASS 20:40Z (cross-app sign-in/out, .mattward.app secure cookie, real league add synced in 62 s, league page 200, ra_usage 3, smoke user deleted, no orphans); fix-3 merged (TV main 17a1e78, db 933/933, re-review no blocker/major, prod D7 smoke re-run PASS); D7 PASS 19:45Z (TV main 4a32071 deployed to Vercel prod; smoke on vercel.app via share link: health, sign-in, me, leagues 200, usage 204, host-only secure cookie, sign-out; smoke user deleted, no orphans); D4 maintenance 09:54Z; D5 snapshot app-20261129T095522Z.db; D6 load committed 48 tables; D1, D3 done 09:55Z (6 migrations pushed, role login, Vault secrets); D2 done (Vercel project dynastyff: git connected, 8 prod env vars, Fluid on, Node 22, no domain) | - | - | - | Phase 2 cutover |
