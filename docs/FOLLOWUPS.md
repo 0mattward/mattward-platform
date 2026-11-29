@@ -12,3 +12,4 @@
 - todaily wrong-code message lacks the trailing period that TradeViewer's has (cosmetic).
 - 2026-11-28: values.sync 429 back-off test is timing-flaky across files (passes alone and on reruns); follow-up.
 - TradeViewer RA budget: `gate` reserves one ra_usage unit per client call but `getJson` can send up to 3 attempts, so during an RA outage real requests can exceed the 5000/day count. Reserve per attempt or use maxAttempts=1 for the budgeted client (fix-2 re-review finding 4).
+- TradeViewer custom-trade CSV template: its example row "Justin Jefferson" matches two players, so importing the unmodified template returns 400. Use an `id:<player id>` or an unambiguous name in the example (rehearsal 2 note).
