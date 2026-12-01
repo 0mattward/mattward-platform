@@ -56,3 +56,6 @@ jobs:
 
       - name: Reset database from migrations
         run: npx -y supabase@3.4.0 db reset
+
+      - name: pgTAP tests
+        run: npx -y supabase@3.4.0 test db
