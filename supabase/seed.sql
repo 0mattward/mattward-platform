@@ -111,3 +111,5 @@ from generate_series(0, 6) as n;
 
 -- 4. dynastyff server role (local only). Migrations create it nologin; production sets its own password at D3.
 alter role dynastyff_app with login password 'dynastyff_local';
+-- 5. cfb27 server role (local only). The CFB27 site DB tests connect as cfb27_app with this password.
+alter role cfb27_app with login password 'cfb27_local';

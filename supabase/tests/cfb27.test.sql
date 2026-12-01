@@ -31,7 +31,8 @@ select is((select count(*)::int from pg_tables t
                   and has_table_privilege('cfb27_app', format('%I.%I', t.schemaname, t.tablename), 'DELETE'))), 0,
           'cfb27_app has SELECT, INSERT, UPDATE, DELETE on every cfb27 table');
 
-select ok(exists (select 1 from pg_roles where rolname = 'cfb27_app' and not rolcanlogin), 'cfb27_app is nologin');
+select ok(exists (select 1 from pg_roles where rolname = 'cfb27_app' and not rolsuper and not rolbypassrls and not rolcreaterole and not rolcreatedb),
+          'cfb27_app has no superuser, bypassrls, createrole or createdb');
 
 select is((select count(*)::int from cfb27.sync_settings), 1, 'sync_settings holds exactly one row');
 
