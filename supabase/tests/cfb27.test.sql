@@ -1,6 +1,6 @@
 -- cfb27 invariants (PLAN A4, A6, A8, A16; SPEC D3, D15). Run with: npx supabase test db
 begin;
-select plan(19);
+select plan(25);
 
 select ok(exists (select 1 from pg_namespace where nspname = 'cfb27'), 'schema cfb27 exists');
 
@@ -36,6 +36,30 @@ select ok(exists (select 1 from pg_roles where rolname = 'cfb27_app' and not rol
 select is((select count(*)::int from cfb27.sync_settings), 1, 'sync_settings holds exactly one row');
 
 select is((select count(*)::int from cfb27.sync_state), 1, 'sync_state holds exactly one row');
+
+select is((select count(*)::int from pg_class c join pg_namespace n on n.oid = c.relnamespace, aclexplode(c.relacl) a
+           where n.nspname = 'cfb27' and c.relkind in ('r','S','v')
+             and (a.grantee in (select oid from pg_roles where rolname in ('anon','authenticated')) or a.grantee = 0)), 0,
+          'no anon, authenticated or PUBLIC grants on any cfb27 relation');
+
+select ok(has_sequence_privilege('cfb27_app', 'cfb27.sync_runs_id_seq', 'USAGE')
+          and not has_sequence_privilege('anon', 'cfb27.sync_runs_id_seq', 'USAGE')
+          and not has_sequence_privilege('authenticated', 'cfb27.sync_runs_id_seq', 'USAGE'),
+          'only cfb27_app can use the sync_runs sequence');
+
+-- A table added later by the migration role inherits the grants (default privileges). Created and dropped in this transaction.
+create table cfb27.pgtap_default_privs (id int);
+select ok(has_table_privilege('cfb27_app', 'cfb27.pgtap_default_privs', 'SELECT')
+          and not has_table_privilege('anon', 'cfb27.pgtap_default_privs', 'SELECT')
+          and not has_table_privilege('authenticated', 'cfb27.pgtap_default_privs', 'SELECT'),
+          'default privileges: a new cfb27 table is granted to cfb27_app only');
+drop table cfb27.pgtap_default_privs;
+
+select throws_ok($$insert into cfb27.sync_state (id) values (2)$$, '23514', null, 'sync_state rejects a second row');
+
+select throws_ok($$insert into cfb27.sync_settings (id) values (2)$$, '23514', null, 'sync_settings rejects a second row');
+
+select throws_ok($$insert into cfb27.admins (email) values ('no-at-sign')$$, '23514', null, 'admins reject an address with no @');
 
 select throws_ok($$insert into cfb27.snapshots (endpoint, status, payload) values ('pgtap/ok', 'ok', null)$$,
                  '23514', null, 'snapshots reject status ok with a null payload');
