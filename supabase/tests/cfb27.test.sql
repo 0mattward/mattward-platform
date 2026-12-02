@@ -1,15 +1,15 @@
 -- cfb27 invariants (PLAN A4, A6, A8, A16; SPEC D3, D15). Run with: npx supabase test db
 begin;
-select plan(25);
+select plan(30);
 
 select ok(exists (select 1 from pg_namespace where nspname = 'cfb27'), 'schema cfb27 exists');
 
 select is((select count(*)::int from pg_tables where schemaname = 'cfb27'
-            and tablename in ('snapshots','box_scores','sync_settings','sync_state','sync_lease','sync_runs','admins')), 7,
-          'cfb27 holds all seven tables');
+            and tablename in ('snapshots','box_scores','sync_settings','sync_state','sync_lease','sync_runs','admins','game_editions','season_results')), 9,
+          'cfb27 holds all nine tables');
 
 select is((select count(*)::int from pg_class c join pg_namespace n on n.oid = c.relnamespace
-           where n.nspname = 'cfb27' and c.relkind = 'r' and c.relrowsecurity), 7,
+           where n.nspname = 'cfb27' and c.relkind = 'r' and c.relrowsecurity), 9,
           'RLS enabled on every cfb27 table');
 
 select is((select count(*)::int from pg_tables t
@@ -95,6 +95,24 @@ select ok(not has_function_privilege('anon', 'cfb27.tick_request()', 'EXECUTE')
 -- inside this transaction only.
 delete from vault.secrets where name in ('cfb27_tick_url', 'cfb27_cron_secret');
 select lives_ok($$select cfb27.tick_request()$$, 'tick_request does nothing and raises no error without vault secrets');
+
+select is((select edition from cfb27.sync_settings where id = 1), 'cfb27', 'sync_settings.edition defaults to cfb27');
+
+select ok(has_sequence_privilege('cfb27_app', 'cfb27.season_results_id_seq', 'USAGE')
+          and not has_sequence_privilege('anon', 'cfb27.season_results_id_seq', 'USAGE'),
+          'only cfb27_app can use the season_results sequence');
+
+insert into cfb27.season_results (edition, season, kind, title, team_name, person, source)
+  values ('cfb27', 2026, 'award', 'Heisman Trophy', 'Delaware', 'Pgtap Player', 'manual');
+select throws_ok($$insert into cfb27.season_results (edition, season, kind, title, team_name, person, source)
+                   values ('cfb27', 2026, 'award', 'Heisman Trophy', 'Delaware', 'Pgtap Player', 'sync')$$,
+                 '23505', null, 'season_results rejects a duplicate fact');
+
+select throws_ok($$insert into cfb27.season_results (edition, season, kind, source) values ('nope', 2026, 'award', 'manual')$$,
+                 '23503', null, 'season_results rejects an unknown edition');
+
+select throws_ok($$insert into cfb27.season_results (edition, season, kind, source) values ('cfb27', 2026, 'mvp', 'manual')$$,
+                 '23514', null, 'season_results rejects an unknown kind');
 
 select * from finish();
 rollback;
