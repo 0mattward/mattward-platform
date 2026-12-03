@@ -35,11 +35,12 @@ with players as (
     coalesce(p->>'last_name', '') as last_name,
     coalesce(p->>'position', '') as position
   from cfb27.snapshots s
-  cross join lateral jsonb_array_elements(s.payload->'data') p
+  cross join lateral jsonb_array_elements(
+    case when jsonb_typeof(s.payload->'data') = 'array' then s.payload->'data' else '[]'::jsonb end
+  ) p
   where s.endpoint = 'rosters'
     and s.scope like 'team=%'
     and s.status = 'ok'
-    and jsonb_typeof(s.payload->'data') = 'array'
     and coalesce((p->>'player_key')::bigint, 0) <> 0
 ),
 ranked as (
