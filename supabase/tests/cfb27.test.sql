@@ -5,11 +5,11 @@ select plan(30);
 select ok(exists (select 1 from pg_namespace where nspname = 'cfb27'), 'schema cfb27 exists');
 
 select is((select count(*)::int from pg_tables where schemaname = 'cfb27'
-            and tablename in ('snapshots','box_scores','sync_settings','sync_state','sync_lease','sync_runs','admins','game_editions','season_results','player_index')), 10,
-          'cfb27 holds all ten tables');
+            and tablename in ('snapshots','box_scores','sync_settings','sync_state','sync_lease','sync_runs','admins','game_editions','season_results','player_index','players')), 11,
+          'cfb27 holds all eleven tables');
 
 select is((select count(*)::int from pg_class c join pg_namespace n on n.oid = c.relnamespace
-           where n.nspname = 'cfb27' and c.relkind = 'r' and c.relrowsecurity), 10,
+           where n.nspname = 'cfb27' and c.relkind = 'r' and c.relrowsecurity), 11,
           'RLS enabled on every cfb27 table');
 
 select is((select count(*)::int from pg_tables t
