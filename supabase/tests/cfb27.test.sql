@@ -1,6 +1,6 @@
 -- cfb27 invariants (PLAN A4, A6, A8, A16; SPEC D3, D15). Run with: npx supabase test db
 begin;
-select plan(30);
+select plan(31);
 
 select ok(exists (select 1 from pg_namespace where nspname = 'cfb27'), 'schema cfb27 exists');
 
@@ -113,6 +113,10 @@ select throws_ok($$insert into cfb27.season_results (edition, season, kind, sour
 
 select throws_ok($$insert into cfb27.season_results (edition, season, kind, source) values ('cfb27', 2026, 'mvp', 'manual')$$,
                  '23514', null, 'season_results rejects an unknown kind');
+
+select is((select data_type || ':' || is_nullable from information_schema.columns
+           where table_schema = 'cfb27' and table_name = 'player_index' and column_name = 'record'), 'jsonb:YES',
+          'player_index.record is a nullable jsonb column');
 
 select * from finish();
 rollback;
