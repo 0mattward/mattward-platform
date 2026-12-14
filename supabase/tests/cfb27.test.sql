@@ -1,15 +1,15 @@
 -- cfb27 invariants (PLAN A4, A6, A8, A16; SPEC D3, D15). Run with: npx supabase test db
 begin;
-select plan(31);
+select plan(35);
 
 select ok(exists (select 1 from pg_namespace where nspname = 'cfb27'), 'schema cfb27 exists');
 
 select is((select count(*)::int from pg_tables where schemaname = 'cfb27'
-            and tablename in ('snapshots','box_scores','sync_settings','sync_state','sync_lease','sync_runs','admins','game_editions','season_results','player_index','players')), 11,
-          'cfb27 holds all eleven tables');
+            and tablename in ('snapshots','box_scores','sync_settings','sync_state','sync_lease','sync_runs','admins','game_editions','season_results','player_index','players','discord_settings','discord_links','discord_posts','pickem_picks','api_keys')), 16,
+          'cfb27 holds all sixteen tables');
 
 select is((select count(*)::int from pg_class c join pg_namespace n on n.oid = c.relnamespace
-           where n.nspname = 'cfb27' and c.relkind = 'r' and c.relrowsecurity), 11,
+           where n.nspname = 'cfb27' and c.relkind = 'r' and c.relrowsecurity), 16,
           'RLS enabled on every cfb27 table');
 
 select is((select count(*)::int from pg_tables t
@@ -117,6 +117,16 @@ select throws_ok($$insert into cfb27.season_results (edition, season, kind, sour
 select is((select data_type || ':' || is_nullable from information_schema.columns
            where table_schema = 'cfb27' and table_name = 'player_index' and column_name = 'record'), 'jsonb:YES',
           'player_index.record is a nullable jsonb column');
+
+select is((select count(*)::int from cfb27.discord_settings), 1, 'discord_settings holds exactly one row');
+
+select throws_ok($$insert into cfb27.discord_settings (id) values (2)$$, '23514', null, 'discord_settings rejects a second row');
+
+select throws_ok($$insert into cfb27.api_keys (name, key_prefix, key_hash) values ('pgtap', 'sots_ab', 'NOT-A-HASH')$$,
+                 '23514', null, 'api_keys rejects a key_hash that is not sha256 hex');
+
+select throws_ok($$insert into cfb27.discord_links (discord_user_id, member_name) values ('abc', 'Pgtap')$$,
+                 '23514', null, 'discord_links rejects a Discord id that is not a snowflake');
 
 select * from finish();
 rollback;
